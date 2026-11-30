@@ -1,0 +1,72 @@
+# DepPilot Rust workspace CI
+name: Rust CI
+
+# 모든 브랜치의 push마다 실행한다.
+on:
+  push:
+
+permissions:
+  contents: read
+
+# 로컬 패키지에서 발생하는 rustc 및 Clippy 경고를 오류로 처리한다.
+env:
+  CARGO_BUILD_WARNINGS: deny
+
+jobs:
+  check:
+    name: ✅ Workspace Check
+    runs-on: windows-2025
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v6
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run cargo check
+        run: cargo check --workspace --locked
+
+  test:
+    name: 🧪 Workspace Test
+    runs-on: windows-2025
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v6
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace tests
+        run: cargo test --workspace --locked
+
+  lint:
+    name: 🚨 Format and Clippy
+    runs-on: windows-2025
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@v6
+
+      - name: Install stable toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
