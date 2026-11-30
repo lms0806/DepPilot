@@ -38,13 +38,13 @@ impl ProjectScanner {
             .filter_map(Result::ok)
             .filter(|e| e.file_type().is_file())
         {
-            let ecosystem = match entry.file_name().to_str() {
-                Some("package.json") => Ecosystem::Npm,
-                Some("Cargo.toml") => Ecosystem::Cargo,
-                _ => continue,
-            };
             let Some(parent) = entry.path().parent() else {
                 continue;
+            };
+            let ecosystem = match entry.file_name().to_str() {
+                Some("package.json") => Ecosystem::Npm,
+                Some("Cargo.toml") if parent.join("Cargo.lock").is_file() => Ecosystem::Cargo,
+                _ => continue,
             };
             let canonical = parent.canonicalize().unwrap_or_else(|_| parent.to_owned());
             if let Some(index) = found

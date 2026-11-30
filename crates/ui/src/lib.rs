@@ -233,7 +233,8 @@ impl DepPilotView {
                     Err(error) => errors.push(format!("{}: package.json: {error}", project.name)),
                 }
             }
-            if project.path.join("Cargo.toml").exists() {
+            if project.path.join("Cargo.toml").exists() && project.path.join("Cargo.lock").exists()
+            {
                 match cargo::parse_manifest(&project.path.join("Cargo.toml")) {
                     Ok(mut dependencies) => {
                         if let Err(error) = cargo::apply_lock_versions(
