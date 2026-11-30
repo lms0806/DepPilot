@@ -649,20 +649,20 @@ impl DepPilotView {
         self.selected_git_file = Some(path);
         self.git_diff_staged = staged;
     }
-    fn toggle_file_stage(&mut self, path: String, staged: bool) {
+    fn toggle_file_stage(&mut self, path: &str, staged: bool) {
         let Some(project_index) = self.selected_project else {
             self.status = "프로젝트를 먼저 선택하세요".into();
             return;
         };
         let project_path = self.config.projects[project_index].path.clone();
         let result = if staged {
-            deppilot_core::git::unstage_file(&project_path, &path)
+            deppilot_core::git::unstage_file(&project_path, path)
         } else {
-            deppilot_core::git::stage_file(&project_path, &path)
+            deppilot_core::git::stage_file(&project_path, path)
         };
         match result {
             Ok(()) => {
-                self.selected_git_file = Some(path.clone());
+                self.selected_git_file = Some(path.to_owned());
                 self.git_diff_staged = !staged;
                 self.load_git_changes();
                 self.status = format!(
@@ -764,7 +764,7 @@ impl DepPilotView {
                                     .child("+")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        this.toggle_file_stage(action_path.clone(), false);
+                                        this.toggle_file_stage(&action_path, false);
                                         cx.notify();
                                     })),
                             ),
@@ -825,7 +825,7 @@ impl DepPilotView {
                                     .child("−")
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        this.toggle_file_stage(action_path.clone(), true);
+                                        this.toggle_file_stage(&action_path, true);
                                         cx.notify();
                                     })),
                             ),

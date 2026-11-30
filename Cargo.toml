@@ -8,6 +8,35 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[workspace.lints.rust]
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unused_extern_crates = "warn"
+unused_import_braces = "warn"
+unused_qualifications = "warn"
+unsafe_code = "deny"
+
+[workspace.lints.cargo]
+unused_dependencies = "deny"
+
+[workspace.lints.clippy]
+multiple_crate_versions = "allow"
+unused_async = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+panic = "deny"
+exit = "deny"
+mem_forget = "deny"
+infinite_loop = "deny"
+cast_lossless = "deny"
+large_stack_arrays = "deny"
+rc_buffer = "deny"
+redundant_clone = "warn"
+needless_pass_by_value = "warn"
+needless_borrow = "warn"
+redundant_allocation = "warn"
+
 [workspace.dependencies]
 async-trait = "0.1.92"
 directories = "6.0.0"

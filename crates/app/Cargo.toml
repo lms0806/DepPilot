@@ -7,3 +7,6 @@ license.workspace=true
 deppilot-ui={path="../ui"}
 gpui.workspace=true
 
+[lints]
+workspace = true
+

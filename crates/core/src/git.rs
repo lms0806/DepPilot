@@ -184,7 +184,7 @@ pub fn stage_file(repo: &Path, path: &str) -> Result<(), GitError> {
         .arg(relative)
         .current_dir(root)
         .output()?;
-    command_result(output)
+    command_result(&output)
 }
 
 pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
@@ -203,7 +203,7 @@ pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
         .arg(relative)
         .current_dir(root)
         .output()?;
-    command_result(reset)
+    command_result(&reset)
 }
 
 pub fn commit(repo: &Path, message: &str) -> Result<String, GitError> {
@@ -244,7 +244,7 @@ fn validate_relative_path(path: &str) -> Result<&Path, GitError> {
     Ok(relative)
 }
 
-fn command_result(output: std::process::Output) -> Result<(), GitError> {
+fn command_result(output: &std::process::Output) -> Result<(), GitError> {
     if output.status.success() {
         Ok(())
     } else {
