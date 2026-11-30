@@ -1,0 +1,23 @@
+# 테스트 준비 코드에서는 실패를 즉시 드러내는 unwrap을 허용한다.
+allow-unwrap-in-tests = true
+
+# 테스트 전제 조건을 명확히 표현하기 위한 expect를 허용한다.
+allow-expect-in-tests = true
+
+# 의도적인 패닉 동작을 검증하는 테스트에서는 panic!을 허용한다.
+allow-panic-in-tests = true
+
+# 크기가 통제되는 테스트 데이터에서는 인덱싱과 슬라이싱을 허용한다.
+allow-indexing-slicing-in-tests = true
+
+# 인수가 8개 이상이면 구조체나 설정 객체로 묶도록 유도한다.
+too-many-arguments-threshold = 7
+
+# 함수가 200줄을 넘으면 역할별 분리를 검토한다.
+too-many-lines-threshold = 200
+
+# 지나치게 복잡한 타입은 별칭이나 별도 타입으로 분리하도록 유도한다.
+type-complexity-threshold = 200
+
+# 분기와 중첩이 과도한 함수는 더 작은 단위로 분리하도록 유도한다.
+cognitive-complexity-threshold = 20
