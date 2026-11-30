@@ -1,10 +1,19 @@
 use serde::{Deserialize, Serialize};
-use std::{path::Path, process::Command};
+use std::{
+    fs,
+    path::{Component, Path, PathBuf},
+    process::Command,
+};
 use thiserror::Error;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GitStatus {
     pub branch: String,
     pub entries: Vec<String>,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChangedFile {
+    pub path: String,
+    pub status: char,
 }
 impl GitStatus {
     pub fn is_clean(&self) -> bool {
@@ -18,10 +27,29 @@ pub enum GitError {
     #[error("Git 저장소가 아니거나 명령이 실패했습니다: {0}")]
     Failed(String),
 }
+pub fn repository_root(repo: &Path) -> Result<PathBuf, GitError> {
+    let output = Command::new("git")
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(repo)
+        .output()?;
+    if !output.status.success() {
+        return Err(GitError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ));
+    }
+    let root = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    if root.is_empty() {
+        return Err(GitError::Failed(
+            "Git 저장소 루트를 찾을 수 없습니다".into(),
+        ));
+    }
+    Ok(PathBuf::from(root))
+}
 pub fn status(repo: &Path) -> Result<GitStatus, GitError> {
+    let root = repository_root(repo)?;
     let output = Command::new("git")
         .args(["status", "--porcelain=v1", "--branch"])
-        .current_dir(repo)
+        .current_dir(root)
         .output()?;
     if !output.status.success() {
         return Err(GitError::Failed(
@@ -42,4 +70,118 @@ pub fn status(repo: &Path) -> Result<GitStatus, GitError> {
         branch,
         entries: lines.map(str::to_owned).collect(),
     })
+}
+
+pub fn diff(repo: &Path, staged: bool) -> Result<String, GitError> {
+    let root = repository_root(repo)?;
+    let mut command = Command::new("git");
+    command.args(["diff", "--no-ext-diff", "--no-color"]);
+    if staged {
+        command.arg("--cached");
+    }
+    let output = command.current_dir(root).output()?;
+    if !output.status.success() {
+        return Err(GitError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+}
+
+pub fn changed_files(repo: &Path, staged: bool) -> Result<Vec<ChangedFile>, GitError> {
+    let root = repository_root(repo)?;
+    let output = Command::new("git")
+        .args(["status", "--porcelain=v1", "--untracked-files=all"])
+        .current_dir(root)
+        .output()?;
+    if !output.status.success() {
+        return Err(GitError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ));
+    }
+    let mut files = Vec::new();
+    for line in String::from_utf8_lossy(&output.stdout).lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let bytes = line.as_bytes();
+        let index_status = char::from(bytes[0]);
+        let worktree_status = char::from(bytes[1]);
+        let include = if staged {
+            index_status != ' ' && index_status != '?'
+        } else {
+            worktree_status != ' ' || (index_status == '?' && worktree_status == '?')
+        };
+        if include {
+            let raw_path = &line[3..];
+            let path = raw_path
+                .rsplit_once(" -> ")
+                .map_or(raw_path, |(_, renamed)| renamed)
+                .trim_matches('"')
+                .to_owned();
+            files.push(ChangedFile {
+                path,
+                status: if staged {
+                    index_status
+                } else {
+                    worktree_status
+                },
+            });
+        }
+    }
+    Ok(files)
+}
+
+pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<String, GitError> {
+    let root = repository_root(repo)?;
+    let relative = Path::new(path);
+    if relative.is_absolute()
+        || relative.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(GitError::Failed("유효하지 않은 파일 경로입니다".into()));
+    }
+    let mut command = Command::new("git");
+    command.args(["diff", "--no-ext-diff", "--no-color"]);
+    if staged {
+        command.arg("--cached");
+    }
+    let output = command
+        .arg("--")
+        .arg(relative)
+        .current_dir(&root)
+        .output()?;
+    if !output.status.success() {
+        return Err(GitError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ));
+    }
+    let diff = String::from_utf8_lossy(&output.stdout).into_owned();
+    if !diff.is_empty() || staged {
+        return Ok(diff);
+    }
+    let full_path = root.join(relative);
+    let metadata = fs::metadata(&full_path)?;
+    if metadata.len() > 1_048_576 {
+        return Ok("새 파일이 1 MiB보다 커서 내용을 표시하지 않습니다.".into());
+    }
+    match fs::read_to_string(full_path) {
+        Ok(contents) => {
+            let mut synthetic = format!(
+                "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{} @@\n",
+                contents.lines().count()
+            );
+            for line in contents.lines() {
+                synthetic.push('+');
+                synthetic.push_str(line);
+                synthetic.push('\n');
+            }
+            Ok(synthetic)
+        }
+        Err(_) => Ok("바이너리 파일은 내용을 표시하지 않습니다.".into()),
+    }
 }

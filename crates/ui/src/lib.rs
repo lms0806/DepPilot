@@ -33,6 +33,10 @@ pub struct DepPilotView {
     dependencies: Vec<DependencyRow>,
     vulnerabilities: Vec<Vulnerability>,
     git_status: Option<deppilot_core::git::GitStatus>,
+    git_diff: String,
+    git_diff_staged: bool,
+    git_files: Vec<deppilot_core::git::ChangedFile>,
+    selected_git_file: Option<String>,
     status: String,
     busy: bool,
     selected_dependencies: HashSet<String>,
@@ -54,6 +58,10 @@ impl DepPilotView {
             dependencies: vec![],
             vulnerabilities: vec![],
             git_status: None,
+            git_diff: String::new(),
+            git_diff_staged: false,
+            git_files: Vec::new(),
+            selected_git_file: None,
             status,
             busy: false,
             selected_dependencies: HashSet::new(),
@@ -129,6 +137,10 @@ impl DepPilotView {
         self.dependencies.clear();
         self.vulnerabilities.clear();
         self.git_status = None;
+        self.git_diff.clear();
+        self.git_diff_staged = false;
+        self.git_files.clear();
+        self.selected_git_file = None;
         self.selected_dependencies.clear();
         self.upgrade_confirmation = false;
         self.save();
@@ -182,6 +194,7 @@ impl DepPilotView {
         self.upgrade_confirmation = false;
         self.vulnerabilities.clear();
         self.git_status = deppilot_core::git::status(&project.path).ok();
+        self.load_git_diff(false);
         self.status = format!("의존성 {}개를 찾았습니다", self.dependencies.len());
     }
     fn check_network(&mut self, cx: &mut Context<Self>) {
@@ -571,25 +584,181 @@ impl DepPilotView {
                 list
             })
     }
-    fn git(&self) -> gpui::Div {
-        let content = match &self.git_status {
-            Some(s) => format!(
-                "Branch: {}\n{}",
-                s.branch,
-                if s.is_clean() {
+    fn load_git_diff(&mut self, staged: bool) {
+        let Some(index) = self.selected_project else {
+            self.status = "프로젝트를 먼저 선택하세요".into();
+            return;
+        };
+        let project_path = self.config.projects[index].path.clone();
+        match deppilot_core::git::changed_files(&project_path, staged) {
+            Ok(files) => {
+                let previous = self.selected_git_file.take();
+                self.git_files = files;
+                self.git_diff_staged = staged;
+                self.git_status = deppilot_core::git::status(&project_path).ok();
+                let selection = previous
+                    .filter(|path| self.git_files.iter().any(|file| &file.path == path))
+                    .or_else(|| self.git_files.first().map(|file| file.path.clone()));
+                self.selected_git_file = selection.clone();
+                self.git_diff = match selection {
+                    Some(path) => deppilot_core::git::diff_file(&project_path, &path, staged)
+                        .unwrap_or_else(|error| format!("diff 조회 실패: {error}")),
+                    None => String::new(),
+                };
+                self.status = format!(
+                    "{} 변경 파일 {}개를 불러왔습니다",
+                    if staged { "Staged" } else { "Unstaged" },
+                    self.git_files.len()
+                );
+            }
+            Err(error) => self.status = format!("Git 변경 파일 조회 실패: {error}"),
+        }
+    }
+    fn select_git_file(&mut self, path: String) {
+        let Some(index) = self.selected_project else {
+            return;
+        };
+        let project_path = &self.config.projects[index].path;
+        self.git_diff = deppilot_core::git::diff_file(project_path, &path, self.git_diff_staged)
+            .unwrap_or_else(|error| format!("diff 조회 실패: {error}"));
+        self.selected_git_file = Some(path);
+    }
+    fn git(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let (branch, entries) = match &self.git_status {
+            Some(status) => (
+                status.branch.clone(),
+                if status.is_clean() {
                     "Working tree clean".into()
                 } else {
-                    s.entries.join("\n")
-                }
+                    status.entries.join("\n")
+                },
             ),
-            None => "Git 상태가 없습니다. 프로젝트를 Scan하세요.".into(),
+            None => ("선택 없음".into(), "프로젝트를 선택하고 Scan하세요.".into()),
         };
+        let mut files = div().flex().flex_col().gap_1();
+        for (index, file) in self.git_files.iter().enumerate() {
+            let path = file.path.clone();
+            let selected = self.selected_git_file.as_deref() == Some(file.path.as_str());
+            let status_color = match file.status {
+                'A' | '?' => rgb(0x22c55e),
+                'D' => rgb(0xef4444),
+                'R' => rgb(0xa78bfa),
+                _ => rgb(0xf59e0b),
+            };
+            files = files.child(
+                div()
+                    .id(("git-file", index))
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(selected, |style| style.bg(rgb(0x1e3a5f)))
+                    .hover(|style| style.bg(rgb(0x1e293b)))
+                    .child(file.path.clone())
+                    .child(
+                        div()
+                            .text_color(status_color)
+                            .child(file.status.to_string()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_git_file(path.clone());
+                        cx.notify();
+                    })),
+            );
+        }
         div()
             .flex()
             .flex_col()
             .gap_4()
-            .child(div().text_2xl().child("Git"))
-            .child(div().p_3().rounded_md().bg(rgb(0x1e293b)).child(content))
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_2xl().child("Git Diff"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(Self::button("Unstaged").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.load_git_diff(false);
+                                    cx.notify();
+                                },
+                            )))
+                            .child(Self::button("Staged").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.load_git_diff(true);
+                                    cx.notify();
+                                },
+                            )))
+                            .child(Self::button("새로고침").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.load_git_diff(this.git_diff_staged);
+                                    cx.notify();
+                                },
+                            ))),
+                    ),
+            )
+            .child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x1e293b))
+                    .child(format!("Branch: {branch}"))
+                    .child(
+                        div()
+                            .mt_2()
+                            .text_sm()
+                            .text_color(rgb(0x94a3b8))
+                            .child(entries),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .child(
+                        div()
+                            .w(px(280.))
+                            .flex_none()
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(0x111827))
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_2()
+                                    .text_sm()
+                                    .text_color(rgb(0x94a3b8))
+                                    .child(format!(
+                                        "{} · {}개",
+                                        if self.git_diff_staged {
+                                            "STAGED"
+                                        } else {
+                                            "CHANGES"
+                                        },
+                                        self.git_files.len()
+                                    )),
+                            )
+                            .child(files),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(
+                                div().mb_2().text_sm().text_color(rgb(0x94a3b8)).child(
+                                    self.selected_git_file
+                                        .clone()
+                                        .unwrap_or_else(|| "파일을 선택하세요".into()),
+                                ),
+                            )
+                            .child(render_diff(&self.git_diff)),
+                    ),
+            )
     }
     fn settings(&self) -> gpui::Div {
         div()
@@ -613,7 +782,7 @@ impl Render for DepPilotView {
             Page::Projects => self.projects(cx),
             Page::Dependencies => self.dependency_page(cx),
             Page::Security => self.security(),
-            Page::Git => self.git(),
+            Page::Git => self.git(cx),
             Page::Settings => self.settings(),
         };
         div()
@@ -678,6 +847,56 @@ fn ecosystem(value: Ecosystem) -> &'static str {
         Ecosystem::Npm => "npm",
         Ecosystem::Cargo => "Cargo",
     }
+}
+fn render_diff(diff: &str) -> gpui::Stateful<gpui::Div> {
+    let mut viewer = div()
+        .id("git-diff-viewer")
+        .overflow_x_scroll()
+        .p_3()
+        .rounded_md()
+        .bg(rgb(0x0b1220))
+        .text_sm();
+    if diff.is_empty() {
+        return viewer.child(
+            div()
+                .text_color(rgb(0x94a3b8))
+                .child("표시할 diff가 없습니다."),
+        );
+    }
+    const MAX_LINES: usize = 5_000;
+    let line_count = diff.lines().count();
+    for line in diff.lines().take(MAX_LINES) {
+        let color = if line.starts_with("@@") {
+            rgb(0x67e8f9)
+        } else if line.starts_with('+') && !line.starts_with("+++") {
+            rgb(0x86efac)
+        } else if line.starts_with('-') && !line.starts_with("---") {
+            rgb(0xfca5a5)
+        } else if line.starts_with("diff ")
+            || line.starts_with("index ")
+            || line.starts_with("---")
+            || line.starts_with("+++")
+        {
+            rgb(0x93c5fd)
+        } else {
+            rgb(0xcbd5e1)
+        };
+        viewer = viewer.child(
+            div()
+                .text_color(color)
+                .whitespace_nowrap()
+                .child(if line.is_empty() { " " } else { line }.to_owned()),
+        );
+    }
+    if line_count > MAX_LINES {
+        viewer = viewer.child(
+            div()
+                .mt_2()
+                .text_color(rgb(0xfbbf24))
+                .child(format!("diff가 너무 커서 {MAX_LINES}줄까지만 표시합니다.")),
+        );
+    }
+    viewer
 }
 fn dependency_update_kind(row: &DependencyRow) -> UpdateKind {
     match (
