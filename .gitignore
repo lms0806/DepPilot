@@ -1,0 +1,11 @@
+/target
+*.tmp
+.deppilot-cache/
+.env
+.env.*
+!.env.example
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+*.md

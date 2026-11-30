@@ -1,0 +1,695 @@
+use deppilot_core::{
+    Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, UpdateKind, Vulnerability,
+    classify_update,
+};
+use deppilot_integrations::{cargo, npm, osv, registry::HttpRegistry};
+use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
+use gpui::{
+    App, Context, IntoElement, PathPromptOptions, Render, SharedString, Window, div, prelude::*,
+    px, rgb,
+};
+use std::{collections::HashSet, path::PathBuf, process::Command};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Dashboard,
+    Projects,
+    Dependencies,
+    Security,
+    Git,
+    Settings,
+}
+#[derive(Clone)]
+struct DependencyRow {
+    dependency: Dependency,
+    latest: Option<String>,
+}
+
+pub struct DepPilotView {
+    page: Page,
+    config: AppConfig,
+    config_path: PathBuf,
+    selected_project: Option<usize>,
+    dependencies: Vec<DependencyRow>,
+    vulnerabilities: Vec<Vulnerability>,
+    git_status: Option<deppilot_core::git::GitStatus>,
+    status: String,
+    busy: bool,
+    selected_dependencies: HashSet<String>,
+    upgrade_confirmation: bool,
+}
+
+impl DepPilotView {
+    fn new() -> Self {
+        let config_path = default_config_path().unwrap_or_else(|_| PathBuf::from("config.json"));
+        let (config, status) = match AppConfig::load(&config_path) {
+            Ok(c) => (c, "준비됨".into()),
+            Err(e) => (AppConfig::default(), format!("설정 로드 실패: {e}")),
+        };
+        Self {
+            page: Page::Dashboard,
+            config,
+            config_path,
+            selected_project: None,
+            dependencies: vec![],
+            vulnerabilities: vec![],
+            git_status: None,
+            status,
+            busy: false,
+            selected_dependencies: HashSet::new(),
+            upgrade_confirmation: false,
+        }
+    }
+    fn save(&mut self) {
+        self.status = match self.config.save(&self.config_path) {
+            Ok(()) => "설정을 저장했습니다".into(),
+            Err(e) => format!("설정 저장 실패: {e}"),
+        };
+    }
+    fn add_folder(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
+        let receiver = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: true,
+            prompt: Some("등록할 프로젝트 폴더 선택 (여러 개 선택 가능)".into()),
+        });
+        cx.spawn(async move |view, cx| {
+            if let Ok(Ok(Some(paths))) = receiver.await {
+                let _ = view.update(cx, |this, cx| {
+                    let mut added = 0;
+                    for path in paths {
+                        added += this.register_path(path);
+                    }
+                    this.save();
+                    this.status = format!("프로젝트 {added}개를 등록했습니다");
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+    fn register_path(&mut self, root: PathBuf) -> usize {
+        let detected = ProjectScanner::new(ScanOptions::default()).scan(&root);
+        let paths: Vec<_> = if detected.is_empty() {
+            vec![root]
+        } else {
+            detected.into_iter().map(|p| p.path).collect()
+        };
+        let mut added = 0;
+        for path in paths {
+            if self.config.projects.iter().any(|p| p.path == path) {
+                continue;
+            }
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("project")
+                .to_owned();
+            self.config.projects.push(RegisteredProject {
+                name,
+                path,
+                enabled: true,
+            });
+            added += 1;
+        }
+        added
+    }
+    fn remove_selected_project(&mut self) {
+        let Some(index) = self.selected_project else {
+            self.status = "삭제할 프로젝트를 먼저 선택하세요".into();
+            return;
+        };
+        if index >= self.config.projects.len() {
+            self.selected_project = None;
+            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
+            return;
+        }
+        let removed = self.config.projects.remove(index);
+        self.selected_project = None;
+        self.dependencies.clear();
+        self.vulnerabilities.clear();
+        self.git_status = None;
+        self.selected_dependencies.clear();
+        self.upgrade_confirmation = false;
+        self.save();
+        self.status = format!("'{}' 등록을 삭제했습니다 (폴더는 유지됨)", removed.name);
+    }
+    fn scan_selected(&mut self) {
+        let Some(index) = self.selected_project else {
+            self.status = "먼저 프로젝트를 선택하세요".into();
+            return;
+        };
+        let project = &self.config.projects[index];
+        let mut parsed = Vec::new();
+        if project.path.join("package.json").exists() {
+            match npm::parse_manifest(&project.path.join("package.json")) {
+                Ok(mut v) => {
+                    let package_lock = project.path.join("package-lock.json");
+                    if package_lock.exists() {
+                        if let Err(error) = npm::apply_lock_versions(&package_lock, &mut v) {
+                            self.status = format!("package-lock.json 분석 실패: {error}");
+                        }
+                    } else {
+                        if let Err(error) = npm::apply_pnpm_lock_versions(
+                            &project.path.join("pnpm-lock.yaml"),
+                            &mut v,
+                        ) {
+                            self.status = format!("pnpm-lock.yaml 분석 실패: {error}");
+                        }
+                    }
+                    parsed.extend(v);
+                }
+                Err(e) => self.status = format!("package.json 분석 실패: {e}"),
+            }
+        }
+        if project.path.join("Cargo.toml").exists() {
+            match cargo::parse_manifest(&project.path.join("Cargo.toml")) {
+                Ok(mut v) => {
+                    let _ = cargo::apply_lock_versions(&project.path.join("Cargo.lock"), &mut v);
+                    parsed.extend(v);
+                }
+                Err(e) => self.status = format!("Cargo.toml 분석 실패: {e}"),
+            }
+        }
+        self.dependencies = parsed
+            .into_iter()
+            .map(|dependency| DependencyRow {
+                dependency,
+                latest: None,
+            })
+            .collect();
+        self.selected_dependencies.clear();
+        self.upgrade_confirmation = false;
+        self.vulnerabilities.clear();
+        self.git_status = deppilot_core::git::status(&project.path).ok();
+        self.status = format!("의존성 {}개를 찾았습니다", self.dependencies.len());
+    }
+    fn check_network(&mut self, cx: &mut Context<Self>) {
+        if self.dependencies.is_empty() {
+            self.status = "먼저 의존성을 스캔하세요".into();
+            return;
+        }
+        self.busy = true;
+        self.status = "최신 버전과 취약점을 확인 중...".into();
+        let mut rows = self.dependencies.clone();
+        let task = cx.background_executor().spawn(async move {
+            let mut found = Vec::new();
+            let mut failures = 0;
+            for row in &mut rows {
+                match HttpRegistry::latest_blocking(row.dependency.ecosystem, &row.dependency.name)
+                {
+                    Ok(v) => row.latest = Some(v),
+                    Err(_) => failures += 1,
+                }
+                match osv::query_blocking(&row.dependency) {
+                    Ok(mut v) => found.append(&mut v),
+                    Err(_) => failures += 1,
+                }
+            }
+            (rows, found, failures)
+        });
+        cx.spawn(async move |view, cx| {
+            let (rows, found, failures) = task.await;
+            let _ = view.update(cx, |this, cx| {
+                this.dependencies = rows;
+                this.vulnerabilities = found;
+                this.busy = false;
+                this.status = format!(
+                    "확인 완료: 취약점 {}개, 요청 실패 {}건",
+                    this.vulnerabilities.len(),
+                    failures
+                );
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn prepare_upgrade(&mut self) {
+        if self.selected_dependencies.is_empty() {
+            self.status = "업데이트할 라이브러리를 먼저 선택하세요".into();
+            return;
+        }
+        self.upgrade_confirmation = true;
+        self.status = format!(
+            "선택한 {}개 라이브러리를 latest로 변경합니다. 실행 승인이 필요합니다.",
+            self.selected_dependencies.len()
+        );
+    }
+    fn execute_upgrade(&mut self, cx: &mut Context<Self>) {
+        let Some(project_index) = self.selected_project else {
+            self.status = "프로젝트를 먼저 선택하세요".into();
+            return;
+        };
+        let project_path = self.config.projects[project_index].path.clone();
+        match deppilot_core::git::status(&project_path) {
+            Ok(status) if !status.is_clean() => {
+                self.status =
+                    "기존 변경 보호를 위해 Git 작업 트리가 깨끗할 때만 업데이트할 수 있습니다"
+                        .into();
+                self.upgrade_confirmation = false;
+                return;
+            }
+            Err(error) => {
+                self.status = format!("업데이트 전 Git 상태 확인 실패: {error}");
+                self.upgrade_confirmation = false;
+                return;
+            }
+            _ => {}
+        }
+        let selected: Vec<_> = self
+            .dependencies
+            .iter()
+            .filter(|row| self.selected_dependencies.contains(&row.dependency.name))
+            .map(|row| (row.dependency.name.clone(), row.dependency.kind))
+            .collect();
+        let manager = if project_path.join("pnpm-lock.yaml").exists() {
+            "pnpm"
+        } else if project_path.join("package-lock.json").exists() {
+            "npm"
+        } else {
+            self.status = "package-lock.json 또는 pnpm-lock.yaml을 찾지 못했습니다".into();
+            self.upgrade_confirmation = false;
+            return;
+        };
+        self.busy = true;
+        self.upgrade_confirmation = false;
+        self.status = format!("{manager}로 선택 항목을 업데이트 중...");
+        let manager = manager.to_owned();
+        let task = cx.background_executor().spawn(async move {
+            let executable = if cfg!(windows) {
+                format!("{manager}.cmd")
+            } else {
+                manager.clone()
+            };
+            for development in [false, true] {
+                let packages: Vec<_> = selected
+                    .iter()
+                    .filter(|(_, kind)| (*kind == DependencyKind::Development) == development)
+                    .map(|(name, _)| format!("{name}@latest"))
+                    .collect();
+                if packages.is_empty() {
+                    continue;
+                }
+                let mut command = Command::new(&executable);
+                command.current_dir(&project_path);
+                command.arg(if manager == "pnpm" { "add" } else { "install" });
+                if development {
+                    command.arg("-D");
+                }
+                command.args(&packages);
+                let output = command.output().map_err(|error| error.to_string())?;
+                if !output.status.success() {
+                    return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+                }
+            }
+            Ok::<(), String>(())
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |this, cx| {
+                this.busy = false;
+                match result {
+                    Ok(()) => {
+                        this.scan_selected();
+                        this.status = "선택한 라이브러리 업데이트를 완료했습니다".into();
+                    }
+                    Err(error) => this.status = format!("업데이트 실패: {error}"),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn button(label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+        let label = label.into();
+        div()
+            .id(label.clone())
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .bg(rgb(0x2563eb))
+            .hover(|s| s.bg(rgb(0x1d4ed8)))
+            .cursor_pointer()
+            .child(label)
+    }
+    fn nav(
+        &self,
+        page: Page,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(label)
+            .px_3()
+            .py_2()
+            .rounded_md()
+            .cursor_pointer()
+            .when(self.page == page, |s| s.bg(rgb(0x1e293b)))
+            .hover(|s| s.bg(rgb(0x1e293b)))
+            .child(label)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.page = page;
+                cx.notify();
+            }))
+    }
+    fn dashboard(&self) -> gpui::Div {
+        let updates = self
+            .dependencies
+            .iter()
+            .filter(|row| dependency_update_kind(row) != UpdateKind::UpToDate)
+            .filter(|row| dependency_update_kind(row) != UpdateKind::Unknown)
+            .count();
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().text_2xl().child("Dashboard"))
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .child(card("등록 프로젝트", self.config.projects.len()))
+                    .child(card("의존성", self.dependencies.len()))
+                    .child(card("업데이트 가능", updates))
+                    .child(card("취약점", self.vulnerabilities.len())),
+            )
+            .child(
+                div()
+                    .text_color(rgb(0x94a3b8))
+                    .child("Projects에서 폴더를 등록하고 선택한 뒤 Scan을 누르세요."),
+            )
+    }
+    fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut list = div().flex().flex_col().gap_2();
+        for (index, project) in self.config.projects.iter().enumerate() {
+            let bg = if self.selected_project == Some(index) {
+                rgb(0x1e3a5f)
+            } else {
+                rgb(0x1e293b)
+            };
+            list = list.child(
+                div()
+                    .id(index)
+                    .p_3()
+                    .rounded_md()
+                    .bg(bg)
+                    .cursor_pointer()
+                    .child(project.name.clone())
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x94a3b8))
+                            .child(project.path.display().to_string()),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.selected_project = Some(index);
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_2xl().child("Projects"))
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(
+                                Self::button("+ 폴더 등록").on_click(cx.listener(Self::add_folder)),
+                            )
+                            .child(
+                                div()
+                                    .id("remove-project")
+                                    .px_3()
+                                    .py_2()
+                                    .rounded_md()
+                                    .bg(rgb(0xb91c1c))
+                                    .hover(|style| style.bg(rgb(0x991b1b)))
+                                    .cursor_pointer()
+                                    .child("선택 등록 삭제")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.remove_selected_project();
+                                        cx.notify();
+                                    })),
+                            ),
+                    ),
+            )
+            .child(list)
+            .child(
+                Self::button("선택 프로젝트 Scan").on_click(cx.listener(|this, _, _, cx| {
+                    this.scan_selected();
+                    cx.notify();
+                })),
+            )
+    }
+    fn dependency_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut list = div().flex().flex_col().gap_1();
+        for (row_index, row) in self.dependencies.iter().enumerate() {
+            let name = row.dependency.name.clone();
+            let selected = self.selected_dependencies.contains(&name);
+            let current = row
+                .dependency
+                .current_version
+                .as_deref()
+                .unwrap_or("lock 없음");
+            let latest = row.latest.as_deref().unwrap_or("확인 전");
+            let update_kind = dependency_update_kind(row);
+            let (mut background, badge) = match update_kind {
+                UpdateKind::Major => (rgb(0x3f1d2e), Some(("MAJOR", rgb(0xef4444)))),
+                UpdateKind::Minor => (rgb(0x332e16), Some(("MINOR", rgb(0xf59e0b)))),
+                UpdateKind::Patch => (rgb(0x12352b), Some(("PATCH", rgb(0x22c55e)))),
+                UpdateKind::PreRelease => (rgb(0x302557), Some(("PRE", rgb(0xa78bfa)))),
+                _ => (rgb(0x0f172a), None),
+            };
+            if selected {
+                background = rgb(0x1e3a5f);
+            }
+            let mut version = div().flex().items_center().gap_2();
+            if let Some((label, color)) = badge {
+                version = version.child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(color)
+                        .text_color(rgb(0xffffff))
+                        .text_sm()
+                        .child(label),
+                );
+            }
+            version = version.child(format!("{current}  →  {latest}"));
+            list = list.child(
+                div()
+                    .id(("dependency", row_index))
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .p_3()
+                    .bg(background)
+                    .border_b_1()
+                    .border_color(rgb(0x334155))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(if selected { "☑" } else { "☐" })
+                            .child(format!(
+                                "{} ({})",
+                                row.dependency.name,
+                                ecosystem(row.dependency.ecosystem)
+                            )),
+                    )
+                    .child(version)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.selected_dependencies.remove(&name) {
+                            this.selected_dependencies.insert(name.clone());
+                        }
+                        this.upgrade_confirmation = false;
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_2xl().child("Dependencies"))
+                    .child(div().child(format!("{}개 선택", self.selected_dependencies.len())))
+                    .child(div().flex().gap_2().child(
+                        Self::button(if self.busy { "처리 중..." } else { "최신 버전 + OSV 검사" })
+                            .on_click(cx.listener(|this, _, _, cx| { if !this.busy { this.check_network(cx); cx.notify(); } })),
+                    ).child(
+                        Self::button("선택 항목 업데이트")
+                            .on_click(cx.listener(|this, _, _, cx| { if !this.busy { this.prepare_upgrade(); cx.notify(); } })),
+                    )),
+            )
+            .when(self.upgrade_confirmation, |content| content.child(
+                div().p_3().rounded_md().bg(rgb(0x4c2f16)).flex().justify_between().items_center()
+                    .child(format!("선택한 {}개 패키지를 latest로 업데이트합니다. package.json과 lockfile이 변경됩니다.", self.selected_dependencies.len()))
+                    .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
+            ))
+            .child(list)
+    }
+    fn security(&self) -> gpui::Div {
+        let mut list = div().flex().flex_col().gap_2();
+        for v in &self.vulnerabilities {
+            list = list.child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x3f1d2e))
+                    .child(v.id.clone())
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(v.summary.clone().unwrap_or_else(|| "설명 없음".into())),
+                    ),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().text_2xl().child("Security"))
+            .child(if self.vulnerabilities.is_empty() {
+                div().child("발견된 취약점이 없습니다. Dependencies에서 OSV 검사를 실행하세요.")
+            } else {
+                list
+            })
+    }
+    fn git(&self) -> gpui::Div {
+        let content = match &self.git_status {
+            Some(s) => format!(
+                "Branch: {}\n{}",
+                s.branch,
+                if s.is_clean() {
+                    "Working tree clean".into()
+                } else {
+                    s.entries.join("\n")
+                }
+            ),
+            None => "Git 상태가 없습니다. 프로젝트를 Scan하세요.".into(),
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().text_2xl().child("Git"))
+            .child(div().p_3().rounded_md().bg(rgb(0x1e293b)).child(content))
+    }
+    fn settings(&self) -> gpui::Div {
+        div()
+            .flex()
+            .flex_col()
+            .gap_4()
+            .child(div().text_2xl().child("Settings"))
+            .child(format!("자동 검사: {}", self.config.settings.auto_scan))
+            .child(format!(
+                "검사 간격: {}분",
+                self.config.settings.scan_interval_minutes
+            ))
+            .child("프로젝트 목록은 등록 시 자동 저장됩니다.")
+    }
+}
+
+impl Render for DepPilotView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let content = match self.page {
+            Page::Dashboard => self.dashboard(),
+            Page::Projects => self.projects(cx),
+            Page::Dependencies => self.dependency_page(cx),
+            Page::Security => self.security(),
+            Page::Git => self.git(),
+            Page::Settings => self.settings(),
+        };
+        div()
+            .size_full()
+            .bg(rgb(0x0f172a))
+            .text_color(rgb(0xe2e8f0))
+            .flex()
+            .child(
+                div()
+                    .w(px(210.))
+                    .h_full()
+                    .p_4()
+                    .bg(rgb(0x111827))
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(div().text_2xl().mb_4().child("DepPilot"))
+                    .child(self.nav(Page::Dashboard, "Dashboard", cx))
+                    .child(self.nav(Page::Projects, "Projects", cx))
+                    .child(self.nav(Page::Dependencies, "Dependencies", cx))
+                    .child(self.nav(Page::Security, "Security", cx))
+                    .child(self.nav(Page::Git, "Git", cx))
+                    .child(self.nav(Page::Settings, "Settings", cx)),
+            )
+            .child(
+                div()
+                    .id("content-scroll")
+                    .flex_1()
+                    .h_full()
+                    .p_6()
+                    .overflow_y_scroll()
+                    .child(content)
+                    .child(
+                        div()
+                            .mt_6()
+                            .pt_3()
+                            .border_t_1()
+                            .border_color(rgb(0x334155))
+                            .text_sm()
+                            .text_color(rgb(0x94a3b8))
+                            .child(self.status.clone()),
+                    ),
+            )
+    }
+}
+fn card(label: &str, value: usize) -> gpui::Div {
+    div()
+        .w(px(180.))
+        .p_4()
+        .rounded_lg()
+        .bg(rgb(0x1e293b))
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(0x94a3b8))
+                .child(label.to_owned()),
+        )
+        .child(div().text_2xl().mt_2().child(value.to_string()))
+}
+fn ecosystem(value: Ecosystem) -> &'static str {
+    match value {
+        Ecosystem::Npm => "npm",
+        Ecosystem::Cargo => "Cargo",
+    }
+}
+fn dependency_update_kind(row: &DependencyRow) -> UpdateKind {
+    match (
+        row.dependency.current_version.as_deref(),
+        row.latest.as_deref(),
+    ) {
+        (Some(current), Some(latest)) => classify_update(current, latest),
+        _ => UpdateKind::Unknown,
+    }
+}
+pub fn open(cx: &mut App) {
+    cx.open_window(Default::default(), |_, cx| cx.new(|_| DepPilotView::new()))
+        .expect("DepPilot 창을 열지 못했습니다");
+    cx.activate(true);
+}
