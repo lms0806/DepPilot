@@ -470,6 +470,19 @@ impl DepPilotView {
             self.upgrade_confirmation = false;
             return;
         };
+        if selected_rows
+            .iter()
+            .any(|row| row.dependency.ecosystem != Ecosystem::Npm)
+        {
+            self.status = "npm/pnpm 라이브러리만 이 업데이트 기능으로 변경할 수 있습니다".into();
+            self.upgrade_confirmation = false;
+            return;
+        }
+        if selected_rows.iter().any(|row| row.latest.is_none()) {
+            self.status = "먼저 최신 버전 + OSV 검사를 실행하세요".into();
+            self.upgrade_confirmation = false;
+            return;
+        }
         let project_path = self.config.projects[project_index].path.clone();
         match deppilot_core::git::status(&project_path) {
             Ok(status) if !status.is_clean() => {
@@ -488,7 +501,15 @@ impl DepPilotView {
         }
         let selected: Vec<_> = selected_rows
             .into_iter()
-            .map(|row| (row.dependency.name.clone(), row.dependency.kind))
+            .filter_map(|row| {
+                row.latest.as_ref().map(|latest| {
+                    (
+                        row.dependency.name.clone(),
+                        latest.clone(),
+                        row.dependency.kind,
+                    )
+                })
+            })
             .collect();
         let manager = if project_path.join("pnpm-lock.yaml").exists() {
             "pnpm"
@@ -512,8 +533,8 @@ impl DepPilotView {
             for development in [false, true] {
                 let packages: Vec<_> = selected
                     .iter()
-                    .filter(|(_, kind)| (*kind == DependencyKind::Development) == development)
-                    .map(|(name, _)| format!("{name}@latest"))
+                    .filter(|(_, _, kind)| (*kind == DependencyKind::Development) == development)
+                    .map(|(name, latest, _)| format!("{name}@{latest}"))
                     .collect();
                 if packages.is_empty() {
                     continue;
