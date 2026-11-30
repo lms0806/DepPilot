@@ -31,6 +31,7 @@ enum Page {
 struct DependencyRow {
     project_index: usize,
     project_name: String,
+    crate_name: Option<String>,
     dependency: Dependency,
     latest: Option<String>,
 }
@@ -38,6 +39,7 @@ struct DependencyRow {
 #[derive(Clone)]
 struct SecurityFinding {
     project_name: String,
+    crate_name: Option<String>,
     dependency_name: String,
     vulnerability: Vulnerability,
 }
@@ -45,6 +47,7 @@ struct SecurityFinding {
 #[derive(Clone)]
 struct RequestFailure {
     project_name: String,
+    crate_name: Option<String>,
     dependency_name: String,
     request: &'static str,
     message: String,
@@ -228,32 +231,51 @@ impl DepPilotView {
                         ) {
                             errors.push(format!("{}: pnpm-lock.yaml: {error}", project.name));
                         }
-                        parsed.extend(dependencies);
+                        parsed.extend(
+                            dependencies
+                                .into_iter()
+                                .map(|dependency| (None, dependency)),
+                        );
                     }
                     Err(error) => errors.push(format!("{}: package.json: {error}", project.name)),
                 }
             }
             if project.path.join("Cargo.toml").exists() && project.path.join("Cargo.lock").exists()
             {
-                match cargo::parse_manifest(&project.path.join("Cargo.toml")) {
-                    Ok(mut dependencies) => {
-                        if let Err(error) = cargo::apply_lock_versions(
-                            &project.path.join("Cargo.lock"),
-                            &mut dependencies,
-                        ) {
-                            errors.push(format!("{}: Cargo.lock: {error}", project.name));
+                match cargo::parse_workspace(&project.path) {
+                    Ok(workspace_crates) => {
+                        for workspace_crate in workspace_crates {
+                            let mut dependencies = workspace_crate.dependencies;
+                            if let Err(error) = cargo::apply_lock_versions(
+                                &project.path.join("Cargo.lock"),
+                                &mut dependencies,
+                            ) {
+                                errors.push(format!(
+                                    "{} / {}: Cargo.lock: {error}",
+                                    project.name, workspace_crate.name
+                                ));
+                            }
+                            parsed.extend(dependencies.into_iter().map(|dependency| {
+                                (Some(workspace_crate.name.clone()), dependency)
+                            }));
                         }
-                        parsed.extend(dependencies);
                     }
-                    Err(error) => errors.push(format!("{}: Cargo.toml: {error}", project.name)),
+                    Err(error) => {
+                        errors.push(format!("{}: Cargo workspace: {error}", project.name))
+                    }
                 }
             }
-            rows.extend(parsed.into_iter().map(|dependency| DependencyRow {
-                project_index: index,
-                project_name: project.name.clone(),
-                dependency,
-                latest: None,
-            }));
+            rows.extend(
+                parsed
+                    .into_iter()
+                    .map(|(crate_name, dependency)| DependencyRow {
+                        project_index: index,
+                        project_name: project.name.clone(),
+                        crate_name,
+                        dependency,
+                        latest: None,
+                    }),
+            );
         }
         self.dependencies = rows;
         self.collapsed_dependency_projects = self
@@ -320,6 +342,7 @@ impl DepPilotView {
                                     Ok(version) => row.latest = Some(version),
                                     Err(error) => failures.push(RequestFailure {
                                         project_name: row.project_name.clone(),
+                                        crate_name: row.crate_name.clone(),
                                         dependency_name: row.dependency.name.clone(),
                                         request: "최신 버전 조회",
                                         message: error.to_string(),
@@ -330,6 +353,7 @@ impl DepPilotView {
                                     Err(error) => {
                                         failures.push(RequestFailure {
                                             project_name: row.project_name.clone(),
+                                            crate_name: row.crate_name.clone(),
                                             dependency_name: row.dependency.name.clone(),
                                             request: "OSV 취약점 조회",
                                             message: error.to_string(),
@@ -359,6 +383,7 @@ impl DepPilotView {
                     found.extend(vulnerabilities.into_iter().map(|vulnerability| {
                         SecurityFinding {
                             project_name: row.project_name.clone(),
+                            crate_name: row.crate_name.clone(),
                             dependency_name: row.dependency.name.clone(),
                             vulnerability,
                         }
@@ -404,7 +429,13 @@ impl DepPilotView {
                 .dependencies
                 .iter()
                 .filter(|row| dependency_update_kind(row) == UpdateKind::UpToDate)
-                .map(|row| dependency_selection_key(row.project_index, &row.dependency.name))
+                .map(|row| {
+                    dependency_selection_key(
+                        row.project_index,
+                        row.crate_name.as_deref(),
+                        &row.dependency.name,
+                    )
+                })
                 .collect::<Vec<_>>();
             for key in hidden {
                 self.selected_dependencies.remove(&key);
@@ -420,6 +451,7 @@ impl DepPilotView {
                 self.selected_dependencies
                     .contains(&dependency_selection_key(
                         row.project_index,
+                        row.crate_name.as_deref(),
                         &row.dependency.name,
                     ))
             })
@@ -661,9 +693,11 @@ impl DepPilotView {
     fn dependency_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_1();
         let mut previous_project = None;
+        let mut previous_crate: Option<(usize, String)> = None;
         for (row_index, row) in self.dependencies.iter().enumerate() {
             if previous_project != Some(row.project_index) {
                 previous_project = Some(row.project_index);
+                previous_crate = None;
                 let project_index = row.project_index;
                 let collapsed = self.collapsed_dependency_projects.contains(&project_index);
                 let dependency_count = self
@@ -744,8 +778,27 @@ impl DepPilotView {
             {
                 continue;
             }
+            if let Some(crate_name) = &row.crate_name {
+                let crate_key = (row.project_index, crate_name.clone());
+                if previous_crate.as_ref() != Some(&crate_key) {
+                    previous_crate = Some(crate_key);
+                    list = list.child(
+                        div()
+                            .ml_3()
+                            .mt_2()
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .bg(rgb(0x172033))
+                            .text_color(rgb(0xc4b5fd))
+                            .text_sm()
+                            .child(format!("크레이트 · {crate_name}")),
+                    );
+                }
+            }
             let name = row.dependency.name.clone();
-            let selection_key = dependency_selection_key(row.project_index, &name);
+            let selection_key =
+                dependency_selection_key(row.project_index, row.crate_name.as_deref(), &name);
             let selected = self.selected_dependencies.contains(&selection_key);
             let current = row
                 .dependency
@@ -867,6 +920,10 @@ impl DepPilotView {
         let mut findings = div().flex().flex_col().gap_2();
         for finding in &self.vulnerabilities {
             let vulnerability = &finding.vulnerability;
+            let location = finding.crate_name.as_ref().map_or_else(
+                || finding.project_name.clone(),
+                |crate_name| format!("{} / {crate_name}", finding.project_name),
+            );
             let aliases = if vulnerability.aliases.is_empty() {
                 "별칭 없음".to_owned()
             } else {
@@ -886,10 +943,7 @@ impl DepPilotView {
                             .flex()
                             .justify_between()
                             .items_center()
-                            .child(format!(
-                                "{} · {}",
-                                finding.project_name, finding.dependency_name
-                            ))
+                            .child(format!("{} · {}", location, finding.dependency_name))
                             .child(
                                 div()
                                     .px_2()
@@ -914,6 +968,10 @@ impl DepPilotView {
         }
         let mut failures = div().flex().flex_col().gap_2();
         for failure in &self.request_failures {
+            let location = failure.crate_name.as_ref().map_or_else(
+                || failure.project_name.clone(),
+                |crate_name| format!("{} / {crate_name}", failure.project_name),
+            );
             failures = failures.child(
                 div()
                     .p_3()
@@ -921,7 +979,7 @@ impl DepPilotView {
                     .bg(rgb(0x4c2f16))
                     .child(format!(
                         "{} · {} · {}",
-                        failure.project_name, failure.dependency_name, failure.request
+                        location, failure.dependency_name, failure.request
                     ))
                     .child(
                         div()
@@ -1465,8 +1523,15 @@ fn dependency_update_kind(row: &DependencyRow) -> UpdateKind {
         _ => UpdateKind::Unknown,
     }
 }
-fn dependency_selection_key(project_index: usize, dependency_name: &str) -> String {
-    format!("{project_index}:{dependency_name}")
+fn dependency_selection_key(
+    project_index: usize,
+    crate_name: Option<&str>,
+    dependency_name: &str,
+) -> String {
+    format!(
+        "{project_index}:{}:{dependency_name}",
+        crate_name.unwrap_or("package.json")
+    )
 }
 fn update_count_badge(label: &'static str, count: usize, color: gpui::Rgba) -> gpui::Div {
     div()
