@@ -29,6 +29,8 @@ enum Page {
 }
 #[derive(Clone)]
 struct DependencyRow {
+    project_index: usize,
+    project_name: String,
     dependency: Dependency,
     latest: Option<String>,
 }
@@ -38,6 +40,7 @@ pub struct DepPilotView {
     config: AppConfig,
     config_path: PathBuf,
     selected_project: Option<usize>,
+    selected_projects: HashSet<usize>,
     dependencies: Vec<DependencyRow>,
     vulnerabilities: Vec<Vulnerability>,
     git_status: Option<deppilot_core::git::GitStatus>,
@@ -49,6 +52,7 @@ pub struct DepPilotView {
     status: String,
     busy: bool,
     selected_dependencies: HashSet<String>,
+    collapsed_dependency_projects: HashSet<usize>,
     upgrade_confirmation: bool,
     commit_input: Entity<CommitInput>,
 }
@@ -65,6 +69,7 @@ impl DepPilotView {
             config,
             config_path,
             selected_project: None,
+            selected_projects: HashSet::new(),
             dependencies: vec![],
             vulnerabilities: vec![],
             git_status: None,
@@ -76,6 +81,7 @@ impl DepPilotView {
             status,
             busy: false,
             selected_dependencies: HashSet::new(),
+            collapsed_dependency_projects: HashSet::new(),
             upgrade_confirmation: false,
             commit_input: cx.new(CommitInput::new),
         }
@@ -134,18 +140,26 @@ impl DepPilotView {
         }
         added
     }
-    fn remove_selected_project(&mut self) {
-        let Some(index) = self.selected_project else {
+    fn remove_selected_projects(&mut self) {
+        if self.selected_projects.is_empty() {
             self.status = "삭제할 프로젝트를 먼저 선택하세요".into();
             return;
-        };
-        if index >= self.config.projects.len() {
+        }
+        let mut indices = self.selected_projects.iter().copied().collect::<Vec<_>>();
+        indices.sort_unstable_by(|left, right| right.cmp(left));
+        indices.retain(|index| *index < self.config.projects.len());
+        if indices.is_empty() {
             self.selected_project = None;
+            self.selected_projects.clear();
             self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
             return;
         }
-        let removed = self.config.projects.remove(index);
+        let removed_count = indices.len();
+        for index in indices {
+            self.config.projects.remove(index);
+        }
         self.selected_project = None;
+        self.selected_projects.clear();
         self.dependencies.clear();
         self.vulnerabilities.clear();
         self.git_status = None;
@@ -155,60 +169,93 @@ impl DepPilotView {
         self.git_staged_files.clear();
         self.selected_git_file = None;
         self.selected_dependencies.clear();
+        self.collapsed_dependency_projects.clear();
         self.upgrade_confirmation = false;
         self.save();
-        self.status = format!("'{}' 등록을 삭제했습니다 (폴더는 유지됨)", removed.name);
+        self.status = format!("프로젝트 {removed_count}개 등록을 삭제했습니다 (폴더는 유지됨)");
     }
     fn scan_selected(&mut self) {
-        let Some(index) = self.selected_project else {
+        if self.selected_projects.is_empty() {
             self.status = "먼저 프로젝트를 선택하세요".into();
             return;
-        };
-        let project = &self.config.projects[index];
-        let mut parsed = Vec::new();
-        if project.path.join("package.json").exists() {
-            match npm::parse_manifest(&project.path.join("package.json")) {
-                Ok(mut v) => {
-                    let package_lock = project.path.join("package-lock.json");
-                    if package_lock.exists() {
-                        if let Err(error) = npm::apply_lock_versions(&package_lock, &mut v) {
-                            self.status = format!("package-lock.json 분석 실패: {error}");
-                        }
-                    } else {
-                        if let Err(error) = npm::apply_pnpm_lock_versions(
+        }
+        let mut indices = self.selected_projects.iter().copied().collect::<Vec<_>>();
+        indices.sort_unstable();
+        let mut rows = Vec::new();
+        let mut errors = Vec::new();
+        for index in indices {
+            let Some(project) = self.config.projects.get(index).cloned() else {
+                continue;
+            };
+            let mut parsed = Vec::new();
+            if project.path.join("package.json").exists() {
+                match npm::parse_manifest(&project.path.join("package.json")) {
+                    Ok(mut dependencies) => {
+                        let package_lock = project.path.join("package-lock.json");
+                        if package_lock.exists() {
+                            if let Err(error) =
+                                npm::apply_lock_versions(&package_lock, &mut dependencies)
+                            {
+                                errors
+                                    .push(format!("{}: package-lock.json: {error}", project.name));
+                            }
+                        } else if let Err(error) = npm::apply_pnpm_lock_versions(
                             &project.path.join("pnpm-lock.yaml"),
-                            &mut v,
+                            &mut dependencies,
                         ) {
-                            self.status = format!("pnpm-lock.yaml 분석 실패: {error}");
+                            errors.push(format!("{}: pnpm-lock.yaml: {error}", project.name));
                         }
+                        parsed.extend(dependencies);
                     }
-                    parsed.extend(v);
+                    Err(error) => errors.push(format!("{}: package.json: {error}", project.name)),
                 }
-                Err(e) => self.status = format!("package.json 분석 실패: {e}"),
             }
-        }
-        if project.path.join("Cargo.toml").exists() {
-            match cargo::parse_manifest(&project.path.join("Cargo.toml")) {
-                Ok(mut v) => {
-                    let _ = cargo::apply_lock_versions(&project.path.join("Cargo.lock"), &mut v);
-                    parsed.extend(v);
+            if project.path.join("Cargo.toml").exists() {
+                match cargo::parse_manifest(&project.path.join("Cargo.toml")) {
+                    Ok(mut dependencies) => {
+                        if let Err(error) = cargo::apply_lock_versions(
+                            &project.path.join("Cargo.lock"),
+                            &mut dependencies,
+                        ) {
+                            errors.push(format!("{}: Cargo.lock: {error}", project.name));
+                        }
+                        parsed.extend(dependencies);
+                    }
+                    Err(error) => errors.push(format!("{}: Cargo.toml: {error}", project.name)),
                 }
-                Err(e) => self.status = format!("Cargo.toml 분석 실패: {e}"),
             }
-        }
-        self.dependencies = parsed
-            .into_iter()
-            .map(|dependency| DependencyRow {
+            rows.extend(parsed.into_iter().map(|dependency| DependencyRow {
+                project_index: index,
+                project_name: project.name.clone(),
                 dependency,
                 latest: None,
-            })
+            }));
+        }
+        self.dependencies = rows;
+        self.collapsed_dependency_projects = self
+            .dependencies
+            .iter()
+            .map(|row| row.project_index)
             .collect();
         self.selected_dependencies.clear();
         self.upgrade_confirmation = false;
         self.vulnerabilities.clear();
-        self.git_status = deppilot_core::git::status(&project.path).ok();
-        self.load_git_changes();
-        self.status = format!("의존성 {}개를 찾았습니다", self.dependencies.len());
+        if self.selected_project.is_some() {
+            self.load_git_changes();
+        }
+        self.status = if errors.is_empty() {
+            format!(
+                "프로젝트 {}개에서 의존성 {}개를 찾았습니다",
+                self.selected_projects.len(),
+                self.dependencies.len()
+            )
+        } else {
+            format!(
+                "의존성 {}개 · 분석 오류 {}건",
+                self.dependencies.len(),
+                errors.len()
+            )
+        };
     }
     fn check_network(&mut self, cx: &mut Context<Self>) {
         if self.dependencies.is_empty() {
@@ -305,8 +352,29 @@ impl DepPilotView {
         );
     }
     fn execute_upgrade(&mut self, cx: &mut Context<Self>) {
-        let Some(project_index) = self.selected_project else {
-            self.status = "프로젝트를 먼저 선택하세요".into();
+        let selected_rows = self
+            .dependencies
+            .iter()
+            .filter(|row| {
+                self.selected_dependencies
+                    .contains(&dependency_selection_key(
+                        row.project_index,
+                        &row.dependency.name,
+                    ))
+            })
+            .collect::<Vec<_>>();
+        let project_indices = selected_rows
+            .iter()
+            .map(|row| row.project_index)
+            .collect::<HashSet<_>>();
+        if project_indices.len() != 1 {
+            self.status = "한 번에 한 프로젝트의 라이브러리만 업데이트할 수 있습니다".into();
+            self.upgrade_confirmation = false;
+            return;
+        }
+        let Some(project_index) = project_indices.into_iter().next() else {
+            self.status = "업데이트할 라이브러리를 먼저 선택하세요".into();
+            self.upgrade_confirmation = false;
             return;
         };
         let project_path = self.config.projects[project_index].path.clone();
@@ -325,10 +393,8 @@ impl DepPilotView {
             }
             _ => {}
         }
-        let selected: Vec<_> = self
-            .dependencies
-            .iter()
-            .filter(|row| self.selected_dependencies.contains(&row.dependency.name))
+        let selected: Vec<_> = selected_rows
+            .into_iter()
             .map(|row| (row.dependency.name.clone(), row.dependency.kind))
             .collect();
         let manager = if project_path.join("pnpm-lock.yaml").exists() {
@@ -445,13 +511,14 @@ impl DepPilotView {
             .child(
                 div()
                     .text_color(rgb(0x94a3b8))
-                    .child("Projects에서 폴더를 등록하고 선택한 뒤 Scan을 누르세요."),
+                    .child("Projects에서 하나 이상의 프로젝트를 선택한 뒤 Scan을 누르세요."),
             )
     }
     fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_2();
         for (index, project) in self.config.projects.iter().enumerate() {
-            let bg = if self.selected_project == Some(index) {
+            let selected = self.selected_projects.contains(&index);
+            let bg = if selected {
                 rgb(0x1e3a5f)
             } else {
                 rgb(0x1e293b)
@@ -463,7 +530,11 @@ impl DepPilotView {
                     .rounded_md()
                     .bg(bg)
                     .cursor_pointer()
-                    .child(project.name.clone())
+                    .child(format!(
+                        "{} {}",
+                        if selected { "☑" } else { "☐" },
+                        project.name
+                    ))
                     .child(
                         div()
                             .text_sm()
@@ -471,7 +542,15 @@ impl DepPilotView {
                             .child(project.path.display().to_string()),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.selected_project = Some(index);
+                        if this.selected_projects.remove(&index) {
+                            if this.selected_project == Some(index) {
+                                this.selected_project =
+                                    this.selected_projects.iter().copied().min();
+                            }
+                        } else {
+                            this.selected_projects.insert(index);
+                            this.selected_project = Some(index);
+                        }
                         cx.notify();
                     })),
             );
@@ -504,7 +583,7 @@ impl DepPilotView {
                                     .cursor_pointer()
                                     .child("선택 등록 삭제")
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.remove_selected_project();
+                                        this.remove_selected_projects();
                                         cx.notify();
                                     })),
                             ),
@@ -520,9 +599,88 @@ impl DepPilotView {
     }
     fn dependency_page(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_1();
+        let mut previous_project = None;
         for (row_index, row) in self.dependencies.iter().enumerate() {
+            if previous_project != Some(row.project_index) {
+                previous_project = Some(row.project_index);
+                let project_index = row.project_index;
+                let collapsed = self.collapsed_dependency_projects.contains(&project_index);
+                let dependency_count = self
+                    .dependencies
+                    .iter()
+                    .filter(|dependency| dependency.project_index == project_index)
+                    .count();
+                let mut major_count = 0;
+                let mut minor_count = 0;
+                let mut patch_count = 0;
+                let mut pre_release_count = 0;
+                for dependency in self
+                    .dependencies
+                    .iter()
+                    .filter(|dependency| dependency.project_index == project_index)
+                {
+                    match dependency_update_kind(dependency) {
+                        UpdateKind::Major => major_count += 1,
+                        UpdateKind::Minor => minor_count += 1,
+                        UpdateKind::Patch => patch_count += 1,
+                        UpdateKind::PreRelease => pre_release_count += 1,
+                        _ => {}
+                    }
+                }
+                let update_summary = div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(format!("전체 {dependency_count}"))
+                    .when(major_count > 0, |summary| {
+                        summary.child(update_count_badge("MAJOR", major_count, rgb(0xef4444)))
+                    })
+                    .when(minor_count > 0, |summary| {
+                        summary.child(update_count_badge("MINOR", minor_count, rgb(0xf59e0b)))
+                    })
+                    .when(patch_count > 0, |summary| {
+                        summary.child(update_count_badge("PATCH", patch_count, rgb(0x22c55e)))
+                    })
+                    .when(pre_release_count > 0, |summary| {
+                        summary.child(update_count_badge("PRE", pre_release_count, rgb(0xa78bfa)))
+                    });
+                list = list.child(
+                    div()
+                        .id(("dependency-project", project_index))
+                        .mt_3()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(rgb(0x1e293b))
+                        .text_color(rgb(0x93c5fd))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(0x334155)))
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(format!(
+                            "{} 프로젝트 · {}",
+                            if collapsed { "▶" } else { "▼" },
+                            row.project_name
+                        ))
+                        .child(update_summary)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if !this.collapsed_dependency_projects.remove(&project_index) {
+                                this.collapsed_dependency_projects.insert(project_index);
+                            }
+                            cx.notify();
+                        })),
+                );
+            }
+            if self
+                .collapsed_dependency_projects
+                .contains(&row.project_index)
+            {
+                continue;
+            }
             let name = row.dependency.name.clone();
-            let selected = self.selected_dependencies.contains(&name);
+            let selection_key = dependency_selection_key(row.project_index, &name);
+            let selected = self.selected_dependencies.contains(&selection_key);
             let current = row
                 .dependency
                 .current_version
@@ -579,8 +737,8 @@ impl DepPilotView {
                     )
                     .child(version)
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.selected_dependencies.remove(&name) {
-                            this.selected_dependencies.insert(name.clone());
+                        if !this.selected_dependencies.remove(&selection_key) {
+                            this.selected_dependencies.insert(selection_key.clone());
                         }
                         this.upgrade_confirmation = false;
                         cx.notify();
@@ -1132,6 +1290,19 @@ fn dependency_update_kind(row: &DependencyRow) -> UpdateKind {
         (Some(current), Some(latest)) => classify_update(current, latest),
         _ => UpdateKind::Unknown,
     }
+}
+fn dependency_selection_key(project_index: usize, dependency_name: &str) -> String {
+    format!("{project_index}:{dependency_name}")
+}
+fn update_count_badge(label: &'static str, count: usize, color: gpui::Rgba) -> gpui::Div {
+    div()
+        .px_2()
+        .py_1()
+        .rounded_md()
+        .bg(color)
+        .text_color(rgb(0xffffff))
+        .text_sm()
+        .child(format!("{label} {count}"))
 }
 pub fn open(cx: &mut App) {
     commit_input::bind_keys(cx);
