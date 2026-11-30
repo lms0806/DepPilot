@@ -1,4 +1,4 @@
-use deppilot_core::git::{changed_files, diff_file};
+use deppilot_core::git::{changed_files, diff_file, stage_file, unstage_file};
 use std::{fs, process::Command};
 
 #[test]
@@ -37,4 +37,15 @@ fn reads_staged_and_unstaged_diffs_separately() {
     assert!(staged.contains("+first"));
     assert!(unstaged.contains("+second"));
     assert!(untracked.contains("+new content"));
+
+    unstage_file(&nested, "example.txt").unwrap();
+    assert!(changed_files(&nested, true).unwrap().is_empty());
+
+    stage_file(&nested, "new.txt").unwrap();
+    assert!(
+        changed_files(&nested, true)
+            .unwrap()
+            .iter()
+            .any(|file| file.path == "new.txt")
+    );
 }

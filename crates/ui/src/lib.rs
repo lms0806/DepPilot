@@ -35,7 +35,8 @@ pub struct DepPilotView {
     git_status: Option<deppilot_core::git::GitStatus>,
     git_diff: String,
     git_diff_staged: bool,
-    git_files: Vec<deppilot_core::git::ChangedFile>,
+    git_unstaged_files: Vec<deppilot_core::git::ChangedFile>,
+    git_staged_files: Vec<deppilot_core::git::ChangedFile>,
     selected_git_file: Option<String>,
     status: String,
     busy: bool,
@@ -60,7 +61,8 @@ impl DepPilotView {
             git_status: None,
             git_diff: String::new(),
             git_diff_staged: false,
-            git_files: Vec::new(),
+            git_unstaged_files: Vec::new(),
+            git_staged_files: Vec::new(),
             selected_git_file: None,
             status,
             busy: false,
@@ -139,7 +141,8 @@ impl DepPilotView {
         self.git_status = None;
         self.git_diff.clear();
         self.git_diff_staged = false;
-        self.git_files.clear();
+        self.git_unstaged_files.clear();
+        self.git_staged_files.clear();
         self.selected_git_file = None;
         self.selected_dependencies.clear();
         self.upgrade_confirmation = false;
@@ -194,7 +197,7 @@ impl DepPilotView {
         self.upgrade_confirmation = false;
         self.vulnerabilities.clear();
         self.git_status = deppilot_core::git::status(&project.path).ok();
-        self.load_git_diff(false);
+        self.load_git_changes();
         self.status = format!("의존성 {}개를 찾았습니다", self.dependencies.len());
     }
     fn check_network(&mut self, cx: &mut Context<Self>) {
@@ -584,44 +587,92 @@ impl DepPilotView {
                 list
             })
     }
-    fn load_git_diff(&mut self, staged: bool) {
+    fn load_git_changes(&mut self) {
         let Some(index) = self.selected_project else {
             self.status = "프로젝트를 먼저 선택하세요".into();
             return;
         };
         let project_path = self.config.projects[index].path.clone();
-        match deppilot_core::git::changed_files(&project_path, staged) {
-            Ok(files) => {
-                let previous = self.selected_git_file.take();
-                self.git_files = files;
-                self.git_diff_staged = staged;
-                self.git_status = deppilot_core::git::status(&project_path).ok();
-                let selection = previous
-                    .filter(|path| self.git_files.iter().any(|file| &file.path == path))
-                    .or_else(|| self.git_files.first().map(|file| file.path.clone()));
-                self.selected_git_file = selection.clone();
-                self.git_diff = match selection {
-                    Some(path) => deppilot_core::git::diff_file(&project_path, &path, staged)
-                        .unwrap_or_else(|error| format!("diff 조회 실패: {error}")),
-                    None => String::new(),
-                };
-                self.status = format!(
-                    "{} 변경 파일 {}개를 불러왔습니다",
-                    if staged { "Staged" } else { "Unstaged" },
-                    self.git_files.len()
-                );
-            }
-            Err(error) => self.status = format!("Git 변경 파일 조회 실패: {error}"),
-        }
+        let unstaged = deppilot_core::git::changed_files(&project_path, false);
+        let staged = deppilot_core::git::changed_files(&project_path, true);
+        let (Ok(unstaged), Ok(staged)) = (unstaged, staged) else {
+            self.status = "Git 변경 파일 조회에 실패했습니다".into();
+            return;
+        };
+        let previous_path = self.selected_git_file.take();
+        let previous_staged = self.git_diff_staged;
+        self.git_unstaged_files = unstaged;
+        self.git_staged_files = staged;
+        self.git_status = deppilot_core::git::status(&project_path).ok();
+        let previous_exists = previous_path.as_ref().is_some_and(|path| {
+            let files = if previous_staged {
+                &self.git_staged_files
+            } else {
+                &self.git_unstaged_files
+            };
+            files.iter().any(|file| &file.path == path)
+        });
+        let (selection, selection_staged) = if previous_exists {
+            (previous_path, previous_staged)
+        } else if let Some(file) = self.git_unstaged_files.first() {
+            (Some(file.path.clone()), false)
+        } else if let Some(file) = self.git_staged_files.first() {
+            (Some(file.path.clone()), true)
+        } else {
+            (None, false)
+        };
+        self.selected_git_file = selection.clone();
+        self.git_diff_staged = selection_staged;
+        self.git_diff = match selection {
+            Some(path) => deppilot_core::git::diff_file(&project_path, &path, selection_staged)
+                .unwrap_or_else(|error| format!("diff 조회 실패: {error}")),
+            None => String::new(),
+        };
+        self.status = format!(
+            "Changes {}개 · Staged {}개",
+            self.git_unstaged_files.len(),
+            self.git_staged_files.len()
+        );
     }
-    fn select_git_file(&mut self, path: String) {
+    fn select_git_file(&mut self, path: String, staged: bool) {
         let Some(index) = self.selected_project else {
             return;
         };
         let project_path = &self.config.projects[index].path;
-        self.git_diff = deppilot_core::git::diff_file(project_path, &path, self.git_diff_staged)
+        self.git_diff = deppilot_core::git::diff_file(project_path, &path, staged)
             .unwrap_or_else(|error| format!("diff 조회 실패: {error}"));
         self.selected_git_file = Some(path);
+        self.git_diff_staged = staged;
+    }
+    fn toggle_file_stage(&mut self, path: String, staged: bool) {
+        let Some(project_index) = self.selected_project else {
+            self.status = "프로젝트를 먼저 선택하세요".into();
+            return;
+        };
+        let project_path = self.config.projects[project_index].path.clone();
+        let result = if staged {
+            deppilot_core::git::unstage_file(&project_path, &path)
+        } else {
+            deppilot_core::git::stage_file(&project_path, &path)
+        };
+        match result {
+            Ok(()) => {
+                self.selected_git_file = Some(path.clone());
+                self.git_diff_staged = !staged;
+                self.load_git_changes();
+                self.status = format!(
+                    "{}: {path}",
+                    if staged {
+                        "Unstage 완료"
+                    } else {
+                        "Stage 완료"
+                    }
+                );
+            }
+            Err(error) => {
+                self.status = format!("{} 실패: {error}", if staged { "Unstage" } else { "Stage" });
+            }
+        }
     }
     fn git(&self, cx: &mut Context<Self>) -> gpui::Div {
         let (branch, entries) = match &self.git_status {
@@ -635,17 +686,19 @@ impl DepPilotView {
             ),
             None => ("선택 없음".into(), "프로젝트를 선택하고 Scan하세요.".into()),
         };
-        let mut files = div().flex().flex_col().gap_1();
-        for (index, file) in self.git_files.iter().enumerate() {
+        let mut unstaged_files = div().flex().flex_col().gap_1();
+        for (index, file) in self.git_unstaged_files.iter().enumerate() {
             let path = file.path.clone();
-            let selected = self.selected_git_file.as_deref() == Some(file.path.as_str());
+            let action_path = path.clone();
+            let selected = !self.git_diff_staged
+                && self.selected_git_file.as_deref() == Some(file.path.as_str());
             let status_color = match file.status {
                 'A' | '?' => rgb(0x22c55e),
                 'D' => rgb(0xef4444),
                 'R' => rgb(0xa78bfa),
                 _ => rgb(0xf59e0b),
             };
-            files = files.child(
+            unstaged_files = unstaged_files.child(
                 div()
                     .id(("git-file", index))
                     .flex()
@@ -660,11 +713,97 @@ impl DepPilotView {
                     .child(file.path.clone())
                     .child(
                         div()
-                            .text_color(status_color)
-                            .child(file.status.to_string()),
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_color(status_color)
+                                    .child(file.status.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .id(("git-stage-action", index))
+                                    .w(px(24.))
+                                    .h(px(24.))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(rgb(0x334155))
+                                    .hover(|style| style.bg(rgb(0x475569)))
+                                    .text_color(rgb(0xffffff))
+                                    .child("+")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_file_stage(action_path.clone(), false);
+                                        cx.notify();
+                                    })),
+                            ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_git_file(path.clone());
+                        this.select_git_file(path.clone(), false);
+                        cx.notify();
+                    })),
+            );
+        }
+        let mut staged_files = div().flex().flex_col().gap_1();
+        for (index, file) in self.git_staged_files.iter().enumerate() {
+            let path = file.path.clone();
+            let action_path = path.clone();
+            let selected = self.git_diff_staged
+                && self.selected_git_file.as_deref() == Some(file.path.as_str());
+            let status_color = match file.status {
+                'A' => rgb(0x22c55e),
+                'D' => rgb(0xef4444),
+                'R' => rgb(0xa78bfa),
+                _ => rgb(0xf59e0b),
+            };
+            staged_files = staged_files.child(
+                div()
+                    .id(("git-staged-file", index))
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(selected, |style| style.bg(rgb(0x1e3a5f)))
+                    .hover(|style| style.bg(rgb(0x1e293b)))
+                    .child(file.path.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_color(status_color)
+                                    .child(file.status.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .id(("git-unstage-action", index))
+                                    .w(px(24.))
+                                    .h(px(24.))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(rgb(0x334155))
+                                    .hover(|style| style.bg(rgb(0x475569)))
+                                    .text_color(rgb(0xffffff))
+                                    .child("−")
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_file_stage(action_path.clone(), true);
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_git_file(path.clone(), true);
                         cx.notify();
                     })),
             );
@@ -680,27 +819,10 @@ impl DepPilotView {
                     .items_center()
                     .child(div().text_2xl().child("Git Diff"))
                     .child(
-                        div()
-                            .flex()
-                            .gap_2()
-                            .child(Self::button("Unstaged").on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.load_git_diff(false);
-                                    cx.notify();
-                                },
-                            )))
-                            .child(Self::button("Staged").on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.load_git_diff(true);
-                                    cx.notify();
-                                },
-                            )))
-                            .child(Self::button("새로고침").on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.load_git_diff(this.git_diff_staged);
-                                    cx.notify();
-                                },
-                            ))),
+                        Self::button("새로고침").on_click(cx.listener(|this, _, _, cx| {
+                            this.load_git_changes();
+                            cx.notify();
+                        })),
                     ),
             )
             .child(
@@ -735,25 +857,37 @@ impl DepPilotView {
                                     .text_sm()
                                     .text_color(rgb(0x94a3b8))
                                     .child(format!(
-                                        "{} · {}개",
-                                        if self.git_diff_staged {
-                                            "STAGED"
-                                        } else {
-                                            "CHANGES"
-                                        },
-                                        self.git_files.len()
+                                        "CHANGES · {}개",
+                                        self.git_unstaged_files.len()
                                     )),
                             )
-                            .child(files),
+                            .child(unstaged_files)
+                            .child(
+                                div()
+                                    .mt_3()
+                                    .px_2()
+                                    .py_2()
+                                    .border_t_1()
+                                    .border_color(rgb(0x334155))
+                                    .text_sm()
+                                    .text_color(rgb(0x94a3b8))
+                                    .child(format!(
+                                        "STAGED CHANGES · {}개",
+                                        self.git_staged_files.len()
+                                    )),
+                            )
+                            .child(staged_files),
                     )
                     .child(
                         div()
                             .flex_1()
                             .child(
-                                div().mb_2().text_sm().text_color(rgb(0x94a3b8)).child(
-                                    self.selected_git_file
-                                        .clone()
-                                        .unwrap_or_else(|| "파일을 선택하세요".into()),
+                                div().mb_2().flex().child(
+                                    div().text_sm().text_color(rgb(0x94a3b8)).child(
+                                        self.selected_git_file
+                                            .clone()
+                                            .unwrap_or_else(|| "파일을 선택하세요".into()),
+                                    ),
                                 ),
                             )
                             .child(render_diff(&self.git_diff)),

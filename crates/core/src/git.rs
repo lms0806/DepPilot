@@ -134,17 +134,7 @@ pub fn changed_files(repo: &Path, staged: bool) -> Result<Vec<ChangedFile>, GitE
 
 pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<String, GitError> {
     let root = repository_root(repo)?;
-    let relative = Path::new(path);
-    if relative.is_absolute()
-        || relative.components().any(|component| {
-            matches!(
-                component,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_)
-            )
-        })
-    {
-        return Err(GitError::Failed("유효하지 않은 파일 경로입니다".into()));
-    }
+    let relative = validate_relative_path(path)?;
     let mut command = Command::new("git");
     command.args(["diff", "--no-ext-diff", "--no-color"]);
     if staged {
@@ -183,5 +173,61 @@ pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<String, GitErr
             Ok(synthetic)
         }
         Err(_) => Ok("바이너리 파일은 내용을 표시하지 않습니다.".into()),
+    }
+}
+
+pub fn stage_file(repo: &Path, path: &str) -> Result<(), GitError> {
+    let root = repository_root(repo)?;
+    let relative = validate_relative_path(path)?;
+    let output = Command::new("git")
+        .args(["add", "--"])
+        .arg(relative)
+        .current_dir(root)
+        .output()?;
+    command_result(output)
+}
+
+pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
+    let root = repository_root(repo)?;
+    let relative = validate_relative_path(path)?;
+    let restore = Command::new("git")
+        .args(["restore", "--staged", "--"])
+        .arg(relative)
+        .current_dir(&root)
+        .output()?;
+    if restore.status.success() {
+        return Ok(());
+    }
+    let reset = Command::new("git")
+        .args(["reset", "--"])
+        .arg(relative)
+        .current_dir(root)
+        .output()?;
+    command_result(reset)
+}
+
+fn validate_relative_path(path: &str) -> Result<&Path, GitError> {
+    let relative = Path::new(path);
+    if relative.as_os_str().is_empty()
+        || relative.is_absolute()
+        || relative.components().any(|component| {
+            matches!(
+                component,
+                Component::ParentDir | Component::RootDir | Component::Prefix(_)
+            )
+        })
+    {
+        return Err(GitError::Failed("유효하지 않은 파일 경로입니다".into()));
+    }
+    Ok(relative)
+}
+
+fn command_result(output: std::process::Output) -> Result<(), GitError> {
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(GitError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ))
     }
 }
