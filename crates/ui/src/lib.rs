@@ -8,7 +8,12 @@ use gpui::{
     App, Context, Entity, IntoElement, PathPromptOptions, Render, SharedString, Window, div,
     prelude::*, px, rgb,
 };
-use std::{collections::HashSet, path::PathBuf, process::Command};
+use std::{
+    collections::{HashSet, VecDeque},
+    path::PathBuf,
+    process::Command,
+    sync::{Arc, Mutex},
+};
 
 mod commit_input;
 use commit_input::CommitInput;
@@ -212,20 +217,63 @@ impl DepPilotView {
         }
         self.busy = true;
         self.status = "최신 버전과 취약점을 확인 중...".into();
-        let mut rows = self.dependencies.clone();
+        let rows = self.dependencies.clone();
         let task = cx.background_executor().spawn(async move {
+            let worker_count = rows.len().min(8);
+            let queue = Arc::new(Mutex::new(
+                rows.into_iter().enumerate().collect::<VecDeque<_>>(),
+            ));
+            let results = Arc::new(Mutex::new(Vec::new()));
+            std::thread::scope(|scope| {
+                for _ in 0..worker_count {
+                    let queue = Arc::clone(&queue);
+                    let results = Arc::clone(&results);
+                    scope.spawn(move || {
+                        loop {
+                            let next = queue
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .pop_front();
+                            let Some((index, mut row)) = next else {
+                                break;
+                            };
+                            let mut failures = 0;
+                            match HttpRegistry::latest_blocking(
+                                row.dependency.ecosystem,
+                                &row.dependency.name,
+                            ) {
+                                Ok(version) => row.latest = Some(version),
+                                Err(_) => failures += 1,
+                            }
+                            let vulnerabilities = match osv::query_blocking(&row.dependency) {
+                                Ok(vulnerabilities) => vulnerabilities,
+                                Err(_) => {
+                                    failures += 1;
+                                    Vec::new()
+                                }
+                            };
+                            results
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                .push((index, row, vulnerabilities, failures));
+                        }
+                    });
+                }
+            });
+            let mut results = {
+                let mut results = results
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                std::mem::take(&mut *results)
+            };
+            results.sort_unstable_by_key(|(index, _, _, _)| *index);
+            let mut rows = Vec::with_capacity(results.len());
             let mut found = Vec::new();
             let mut failures = 0;
-            for row in &mut rows {
-                match HttpRegistry::latest_blocking(row.dependency.ecosystem, &row.dependency.name)
-                {
-                    Ok(v) => row.latest = Some(v),
-                    Err(_) => failures += 1,
-                }
-                match osv::query_blocking(&row.dependency) {
-                    Ok(mut v) => found.append(&mut v),
-                    Err(_) => failures += 1,
-                }
+            for (_, row, mut vulnerabilities, request_failures) in results {
+                rows.push(row);
+                found.append(&mut vulnerabilities);
+                failures += request_failures;
             }
             (rows, found, failures)
         });

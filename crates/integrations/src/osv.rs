@@ -1,6 +1,12 @@
 use deppilot_core::{Dependency, Vulnerability};
 use serde::{Deserialize, Serialize};
+use std::sync::OnceLock;
 use thiserror::Error;
+
+fn blocking_client() -> &'static reqwest::blocking::Client {
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::blocking::Client::new)
+}
 #[derive(Debug, Error)]
 pub enum OsvError {
     #[error(transparent)]
@@ -82,7 +88,7 @@ pub fn query_blocking(d: &Dependency) -> Result<Vec<Vulnerability>, OsvError> {
     let Some(version) = d.current_version.as_deref() else {
         return Ok(vec![]);
     };
-    let response: Response = reqwest::blocking::Client::new()
+    let response: Response = blocking_client()
         .post("https://api.osv.dev/v1/query")
         .json(&Query {
             version,

@@ -1,7 +1,15 @@
 use async_trait::async_trait;
 use deppilot_core::Ecosystem;
+use std::sync::OnceLock;
 use thiserror::Error;
+
 const USER_AGENT: &str = "DepPilot/0.1.0 (desktop dependency manager)";
+
+fn blocking_client() -> &'static reqwest::blocking::Client {
+    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
+    CLIENT.get_or_init(reqwest::blocking::Client::new)
+}
+
 #[derive(Debug, Error)]
 pub enum RegistryError {
     #[error(transparent)]
@@ -56,7 +64,7 @@ impl HttpRegistry {
             Ecosystem::Npm => format!("https://registry.npmjs.org/{package}/latest"),
             Ecosystem::Cargo => format!("https://crates.io/api/v1/crates/{package}"),
         };
-        let value: serde_json::Value = reqwest::blocking::Client::new()
+        let value: serde_json::Value = blocking_client()
             .get(url)
             .header(reqwest::header::USER_AGENT, USER_AGENT)
             .send()?
