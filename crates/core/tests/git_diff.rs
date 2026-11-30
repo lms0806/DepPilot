@@ -1,4 +1,4 @@
-use deppilot_core::git::{changed_files, diff_file, stage_file, unstage_file};
+use deppilot_core::git::{changed_files, commit, diff_file, stage_file, unstage_file};
 use std::{fs, process::Command};
 
 #[test]
@@ -48,4 +48,21 @@ fn reads_staged_and_unstaged_diffs_separately() {
             .iter()
             .any(|file| file.path == "new.txt")
     );
+
+    for args in [
+        ["config", "user.name", "DepPilot Test"],
+        ["config", "user.email", "deppilot@example.invalid"],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(directory.path())
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let summary = commit(&nested, "test commit").unwrap();
+    assert!(summary.contains("test commit"));
+    assert!(changed_files(&nested, true).unwrap().is_empty());
 }

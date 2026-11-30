@@ -1365,6 +1365,7 @@ dependencies = [
  "deppilot-integrations",
  "deppilot-storage",
  "gpui",
+ "unicode-segmentation",
 ]
 
 [[package]]

@@ -8,4 +8,5 @@ deppilot-core={path="../core"}
 deppilot-integrations={path="../integrations"}
 deppilot-storage={path="../storage"}
 gpui.workspace=true
+unicode-segmentation.workspace=true
 

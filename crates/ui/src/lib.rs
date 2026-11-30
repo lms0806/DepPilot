@@ -5,10 +5,13 @@ use deppilot_core::{
 use deppilot_integrations::{cargo, npm, osv, registry::HttpRegistry};
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
 use gpui::{
-    App, Context, IntoElement, PathPromptOptions, Render, SharedString, Window, div, prelude::*,
-    px, rgb,
+    App, Context, Entity, IntoElement, PathPromptOptions, Render, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 use std::{collections::HashSet, path::PathBuf, process::Command};
+
+mod commit_input;
+use commit_input::CommitInput;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
@@ -42,10 +45,11 @@ pub struct DepPilotView {
     busy: bool,
     selected_dependencies: HashSet<String>,
     upgrade_confirmation: bool,
+    commit_input: Entity<CommitInput>,
 }
 
 impl DepPilotView {
-    fn new() -> Self {
+    fn new(cx: &mut Context<Self>) -> Self {
         let config_path = default_config_path().unwrap_or_else(|_| PathBuf::from("config.json"));
         let (config, status) = match AppConfig::load(&config_path) {
             Ok(c) => (c, "준비됨".into()),
@@ -68,6 +72,7 @@ impl DepPilotView {
             busy: false,
             selected_dependencies: HashSet::new(),
             upgrade_confirmation: false,
+            commit_input: cx.new(CommitInput::new),
         }
     }
     fn save(&mut self) {
@@ -674,6 +679,29 @@ impl DepPilotView {
             }
         }
     }
+    fn execute_commit(&mut self, cx: &mut Context<Self>) {
+        let Some(index) = self.selected_project else {
+            self.status = "프로젝트를 먼저 선택하세요".into();
+            cx.notify();
+            return;
+        };
+        let message = self.commit_input.read(cx).text().trim().to_owned();
+        if message.is_empty() {
+            self.status = "커밋 메시지를 입력하세요".into();
+            cx.notify();
+            return;
+        }
+        let project_path = self.config.projects[index].path.clone();
+        match deppilot_core::git::commit(&project_path, &message) {
+            Ok(summary) => {
+                self.commit_input.update(cx, |input, cx| input.clear(cx));
+                self.load_git_changes();
+                self.status = format!("Commit 완료: {summary}");
+            }
+            Err(error) => self.status = format!("Commit 실패: {error}"),
+        }
+        cx.notify();
+    }
     fn git(&self, cx: &mut Context<Self>) -> gpui::Div {
         let (branch, entries) = match &self.git_status {
             Some(status) => (
@@ -822,6 +850,22 @@ impl DepPilotView {
                         Self::button("새로고침").on_click(cx.listener(|this, _, _, cx| {
                             this.load_git_changes();
                             cx.notify();
+                        })),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("commit-message-input")
+                            .flex_1()
+                            .child(self.commit_input.clone()),
+                    )
+                    .child(
+                        Self::button("Commit").on_click(cx.listener(|this, _, _, cx| {
+                            this.execute_commit(cx);
                         })),
                     ),
             )
@@ -1042,7 +1086,8 @@ fn dependency_update_kind(row: &DependencyRow) -> UpdateKind {
     }
 }
 pub fn open(cx: &mut App) {
-    cx.open_window(Default::default(), |_, cx| cx.new(|_| DepPilotView::new()))
+    commit_input::bind_keys(cx);
+    cx.open_window(Default::default(), |_, cx| cx.new(DepPilotView::new))
         .expect("DepPilot 창을 열지 못했습니다");
     cx.activate(true);
 }

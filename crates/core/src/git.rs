@@ -206,6 +206,28 @@ pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     command_result(reset)
 }
 
+pub fn commit(repo: &Path, message: &str) -> Result<String, GitError> {
+    let message = message.trim();
+    if message.is_empty() {
+        return Err(GitError::Failed("커밋 메시지가 비어 있습니다".into()));
+    }
+    if changed_files(repo, true)?.is_empty() {
+        return Err(GitError::Failed("Staged 파일이 없습니다".into()));
+    }
+    let root = repository_root(repo)?;
+    let output = Command::new("git")
+        .args(["commit", "-m"])
+        .arg(message)
+        .current_dir(root)
+        .output()?;
+    if !output.status.success() {
+        return Err(GitError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ));
+    }
+    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
 fn validate_relative_path(path: &str) -> Result<&Path, GitError> {
     let relative = Path::new(path);
     if relative.as_os_str().is_empty()
