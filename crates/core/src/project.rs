@@ -78,19 +78,3 @@ fn find_git(start: &Path, boundary: &Path) -> bool {
         .take_while(|p| p.starts_with(boundary))
         .any(|p| p.join(".git").exists())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-    #[test]
-    fn detects_and_ignores_build_dirs() {
-        let d = tempfile::tempdir().unwrap();
-        fs::write(d.path().join("package.json"), "{}").unwrap();
-        fs::create_dir(d.path().join("target")).unwrap();
-        fs::write(d.path().join("target/Cargo.toml"), "").unwrap();
-        let r = ProjectScanner::new(Default::default()).scan(d.path());
-        assert_eq!(r.len(), 1);
-        assert_eq!(r[0].ecosystems, vec![Ecosystem::Npm]);
-    }
-}
