@@ -53,6 +53,7 @@ pub struct DepPilotView {
     busy: bool,
     selected_dependencies: HashSet<String>,
     collapsed_dependency_projects: HashSet<usize>,
+    hide_up_to_date_dependencies: bool,
     upgrade_confirmation: bool,
     commit_input: Entity<CommitInput>,
 }
@@ -82,6 +83,7 @@ impl DepPilotView {
             busy: false,
             selected_dependencies: HashSet::new(),
             collapsed_dependency_projects: HashSet::new(),
+            hide_up_to_date_dependencies: false,
             upgrade_confirmation: false,
             commit_input: cx.new(CommitInput::new),
         }
@@ -350,6 +352,21 @@ impl DepPilotView {
             "선택한 {}개 라이브러리를 latest로 변경합니다. 실행 승인이 필요합니다.",
             self.selected_dependencies.len()
         );
+    }
+    fn toggle_hide_up_to_date(&mut self) {
+        self.hide_up_to_date_dependencies = !self.hide_up_to_date_dependencies;
+        if self.hide_up_to_date_dependencies {
+            let hidden = self
+                .dependencies
+                .iter()
+                .filter(|row| dependency_update_kind(row) == UpdateKind::UpToDate)
+                .map(|row| dependency_selection_key(row.project_index, &row.dependency.name))
+                .collect::<Vec<_>>();
+            for key in hidden {
+                self.selected_dependencies.remove(&key);
+            }
+            self.upgrade_confirmation = false;
+        }
     }
     fn execute_upgrade(&mut self, cx: &mut Context<Self>) {
         let selected_rows = self
@@ -678,6 +695,11 @@ impl DepPilotView {
             {
                 continue;
             }
+            if self.hide_up_to_date_dependencies
+                && dependency_update_kind(row) == UpdateKind::UpToDate
+            {
+                continue;
+            }
             let name = row.dependency.name.clone();
             let selection_key = dependency_selection_key(row.project_index, &name);
             let selected = self.selected_dependencies.contains(&selection_key);
@@ -756,6 +778,32 @@ impl DepPilotView {
                     .items_center()
                     .child(div().text_2xl().child("Dependencies"))
                     .child(div().child(format!("{}개 선택", self.selected_dependencies.len())))
+                    .child(
+                        div()
+                            .id("hide-up-to-date-dependencies")
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(if self.hide_up_to_date_dependencies {
+                                rgb(0x1e3a5f)
+                            } else {
+                                rgb(0x1e293b)
+                            })
+                            .hover(|style| style.bg(rgb(0x334155)))
+                            .cursor_pointer()
+                            .child(format!(
+                                "{} 최신 버전 숨기기",
+                                if self.hide_up_to_date_dependencies {
+                                    "☑"
+                                } else {
+                                    "☐"
+                                }
+                            ))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_hide_up_to_date();
+                                cx.notify();
+                            })),
+                    )
                     .child(div().flex().gap_2().child(
                         Self::button(if self.busy { "처리 중..." } else { "최신 버전 + OSV 검사" })
                             .on_click(cx.listener(|this, _, _, cx| { if !this.busy { this.check_network(cx); cx.notify(); } })),
