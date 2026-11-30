@@ -35,6 +35,21 @@ struct DependencyRow {
     latest: Option<String>,
 }
 
+#[derive(Clone)]
+struct SecurityFinding {
+    project_name: String,
+    dependency_name: String,
+    vulnerability: Vulnerability,
+}
+
+#[derive(Clone)]
+struct RequestFailure {
+    project_name: String,
+    dependency_name: String,
+    request: &'static str,
+    message: String,
+}
+
 pub struct DepPilotView {
     page: Page,
     config: AppConfig,
@@ -42,7 +57,9 @@ pub struct DepPilotView {
     selected_project: Option<usize>,
     selected_projects: HashSet<usize>,
     dependencies: Vec<DependencyRow>,
-    vulnerabilities: Vec<Vulnerability>,
+    vulnerabilities: Vec<SecurityFinding>,
+    request_failures: Vec<RequestFailure>,
+    security_checked: bool,
     git_status: Option<deppilot_core::git::GitStatus>,
     git_diff: String,
     git_diff_staged: bool,
@@ -73,6 +90,8 @@ impl DepPilotView {
             selected_projects: HashSet::new(),
             dependencies: vec![],
             vulnerabilities: vec![],
+            request_failures: vec![],
+            security_checked: false,
             git_status: None,
             git_diff: String::new(),
             git_diff_staged: false,
@@ -164,6 +183,8 @@ impl DepPilotView {
         self.selected_projects.clear();
         self.dependencies.clear();
         self.vulnerabilities.clear();
+        self.request_failures.clear();
+        self.security_checked = false;
         self.git_status = None;
         self.git_diff.clear();
         self.git_diff_staged = false;
@@ -242,6 +263,8 @@ impl DepPilotView {
         self.selected_dependencies.clear();
         self.upgrade_confirmation = false;
         self.vulnerabilities.clear();
+        self.request_failures.clear();
+        self.security_checked = false;
         if self.selected_project.is_some() {
             self.load_git_changes();
         }
@@ -266,76 +289,96 @@ impl DepPilotView {
         }
         self.busy = true;
         self.status = "최신 버전과 취약점을 확인 중...".into();
+        self.request_failures.clear();
         let rows = self.dependencies.clone();
-        let task = cx.background_executor().spawn(async move {
-            let worker_count = rows.len().min(8);
-            let queue = Arc::new(Mutex::new(
-                rows.into_iter().enumerate().collect::<VecDeque<_>>(),
-            ));
-            let results = Arc::new(Mutex::new(Vec::new()));
-            std::thread::scope(|scope| {
-                for _ in 0..worker_count {
-                    let queue = Arc::clone(&queue);
-                    let results = Arc::clone(&results);
-                    scope.spawn(move || {
-                        loop {
-                            let next = queue
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .pop_front();
-                            let Some((index, mut row)) = next else {
-                                break;
-                            };
-                            let mut failures = 0;
-                            match HttpRegistry::latest_blocking(
-                                row.dependency.ecosystem,
-                                &row.dependency.name,
-                            ) {
-                                Ok(version) => row.latest = Some(version),
-                                Err(_) => failures += 1,
-                            }
-                            let vulnerabilities = match osv::query_blocking(&row.dependency) {
-                                Ok(vulnerabilities) => vulnerabilities,
-                                Err(_) => {
-                                    failures += 1;
-                                    Vec::new()
+        let task =
+            cx.background_executor().spawn(async move {
+                let worker_count = rows.len().min(8);
+                let queue = Arc::new(Mutex::new(
+                    rows.into_iter().enumerate().collect::<VecDeque<_>>(),
+                ));
+                let results = Arc::new(Mutex::new(Vec::new()));
+                std::thread::scope(|scope| {
+                    for _ in 0..worker_count {
+                        let queue = Arc::clone(&queue);
+                        let results = Arc::clone(&results);
+                        scope.spawn(move || {
+                            loop {
+                                let next = queue
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .pop_front();
+                                let Some((index, mut row)) = next else {
+                                    break;
+                                };
+                                let mut failures = Vec::new();
+                                match HttpRegistry::latest_blocking(
+                                    row.dependency.ecosystem,
+                                    &row.dependency.name,
+                                ) {
+                                    Ok(version) => row.latest = Some(version),
+                                    Err(error) => failures.push(RequestFailure {
+                                        project_name: row.project_name.clone(),
+                                        dependency_name: row.dependency.name.clone(),
+                                        request: "최신 버전 조회",
+                                        message: error.to_string(),
+                                    }),
                                 }
-                            };
-                            results
-                                .lock()
-                                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                                .push((index, row, vulnerabilities, failures));
+                                let vulnerabilities = match osv::query_blocking(&row.dependency) {
+                                    Ok(vulnerabilities) => vulnerabilities,
+                                    Err(error) => {
+                                        failures.push(RequestFailure {
+                                            project_name: row.project_name.clone(),
+                                            dependency_name: row.dependency.name.clone(),
+                                            request: "OSV 취약점 조회",
+                                            message: error.to_string(),
+                                        });
+                                        Vec::new()
+                                    }
+                                };
+                                results
+                                    .lock()
+                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .push((index, row, vulnerabilities, failures));
+                            }
+                        });
+                    }
+                });
+                let mut results = {
+                    let mut results = results
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    std::mem::take(&mut *results)
+                };
+                results.sort_unstable_by_key(|(index, _, _, _)| *index);
+                let mut rows = Vec::with_capacity(results.len());
+                let mut found = Vec::new();
+                let mut failures = Vec::new();
+                for (_, row, vulnerabilities, mut request_failures) in results {
+                    found.extend(vulnerabilities.into_iter().map(|vulnerability| {
+                        SecurityFinding {
+                            project_name: row.project_name.clone(),
+                            dependency_name: row.dependency.name.clone(),
+                            vulnerability,
                         }
-                    });
+                    }));
+                    rows.push(row);
+                    failures.append(&mut request_failures);
                 }
+                (rows, found, failures)
             });
-            let mut results = {
-                let mut results = results
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                std::mem::take(&mut *results)
-            };
-            results.sort_unstable_by_key(|(index, _, _, _)| *index);
-            let mut rows = Vec::with_capacity(results.len());
-            let mut found = Vec::new();
-            let mut failures = 0;
-            for (_, row, mut vulnerabilities, request_failures) in results {
-                rows.push(row);
-                found.append(&mut vulnerabilities);
-                failures += request_failures;
-            }
-            (rows, found, failures)
-        });
         cx.spawn(async move |view, cx| {
             let (rows, found, failures) = task.await;
             let _ = view.update(cx, |this, cx| {
                 this.dependencies = rows;
                 this.vulnerabilities = found;
+                this.request_failures = failures;
+                this.security_checked = true;
                 this.busy = false;
                 this.status = format!(
                     "확인 완료: 취약점 {}개, 요청 실패 {}건",
                     this.vulnerabilities.len(),
-                    failures
+                    this.request_failures.len()
                 );
                 cx.notify();
             });
@@ -820,18 +863,71 @@ impl DepPilotView {
             .child(list)
     }
     fn security(&self) -> gpui::Div {
-        let mut list = div().flex().flex_col().gap_2();
-        for v in &self.vulnerabilities {
-            list = list.child(
+        let mut findings = div().flex().flex_col().gap_2();
+        for finding in &self.vulnerabilities {
+            let vulnerability = &finding.vulnerability;
+            let aliases = if vulnerability.aliases.is_empty() {
+                "별칭 없음".to_owned()
+            } else {
+                vulnerability.aliases.join(", ")
+            };
+            let advisory = vulnerability
+                .advisory_url
+                .clone()
+                .unwrap_or_else(|| "공지 링크 없음".into());
+            findings = findings.child(
                 div()
                     .p_3()
                     .rounded_md()
                     .bg(rgb(0x3f1d2e))
-                    .child(v.id.clone())
                     .child(
                         div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .child(format!(
+                                "{} · {}",
+                                finding.project_name, finding.dependency_name
+                            ))
+                            .child(
+                                div()
+                                    .px_2()
+                                    .py_1()
+                                    .rounded_md()
+                                    .bg(rgb(0xef4444))
+                                    .child(severity_label(vulnerability.severity)),
+                            ),
+                    )
+                    .child(div().mt_2().child(vulnerability.id.clone()))
+                    .child(
+                        div().text_sm().child(
+                            vulnerability
+                                .summary
+                                .clone()
+                                .unwrap_or_else(|| "설명 없음".into()),
+                        ),
+                    )
+                    .child(div().mt_2().text_sm().child(format!("별칭: {aliases}")))
+                    .child(div().text_sm().child(format!("공지: {advisory}"))),
+            );
+        }
+        let mut failures = div().flex().flex_col().gap_2();
+        for failure in &self.request_failures {
+            failures = failures.child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x4c2f16))
+                    .child(format!(
+                        "{} · {} · {}",
+                        failure.project_name, failure.dependency_name, failure.request
+                    ))
+                    .child(
+                        div()
+                            .mt_1()
                             .text_sm()
-                            .child(v.summary.clone().unwrap_or_else(|| "설명 없음".into())),
+                            .text_color(rgb(0xfbbf24))
+                            .child(failure.message.clone()),
                     ),
             );
         }
@@ -840,10 +936,39 @@ impl DepPilotView {
             .flex_col()
             .gap_4()
             .child(div().text_2xl().child("Security"))
-            .child(if self.vulnerabilities.is_empty() {
-                div().child("발견된 취약점이 없습니다. Dependencies에서 OSV 검사를 실행하세요.")
+            .child(if !self.security_checked {
+                div().child("Dependencies에서 최신 버전 + OSV 검사를 실행하세요.")
+            } else if self.vulnerabilities.is_empty() && self.request_failures.is_empty() {
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x12352b))
+                    .child("검사가 완료되었으며 발견된 취약점이 없습니다.")
+            } else if self.vulnerabilities.is_empty() {
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x4c2f16))
+                    .child("성공한 검사에서는 취약점이 없지만, 확인하지 못한 항목이 있습니다.")
             } else {
-                list
+                div().child(format!(
+                    "취약점 {}개가 발견되었습니다.",
+                    self.vulnerabilities.len()
+                ))
+            })
+            .when(!self.vulnerabilities.is_empty(), |content| {
+                content
+                    .child(div().text_xl().child("취약점 결과"))
+                    .child(findings)
+            })
+            .when(!self.request_failures.is_empty(), |content| {
+                content
+                    .child(
+                        div()
+                            .text_xl()
+                            .child(format!("검사 실패 {}건", self.request_failures.len())),
+                    )
+                    .child(failures)
             })
     }
     fn load_git_changes(&mut self) {
@@ -1351,6 +1476,15 @@ fn update_count_badge(label: &'static str, count: usize, color: gpui::Rgba) -> g
         .text_color(rgb(0xffffff))
         .text_sm()
         .child(format!("{label} {count}"))
+}
+fn severity_label(severity: deppilot_core::vulnerability::Severity) -> &'static str {
+    match severity {
+        deppilot_core::vulnerability::Severity::Critical => "CRITICAL",
+        deppilot_core::vulnerability::Severity::High => "HIGH",
+        deppilot_core::vulnerability::Severity::Medium => "MEDIUM",
+        deppilot_core::vulnerability::Severity::Low => "LOW",
+        deppilot_core::vulnerability::Severity::Unknown => "UNKNOWN",
+    }
 }
 pub fn open(cx: &mut App) {
     commit_input::bind_keys(cx);
