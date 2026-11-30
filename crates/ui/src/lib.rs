@@ -32,6 +32,7 @@ struct DependencyRow {
     project_index: usize,
     project_name: String,
     crate_name: Option<String>,
+    manifest_path: Option<PathBuf>,
     dependency: Dependency,
     latest: Option<String>,
 }
@@ -51,6 +52,14 @@ struct RequestFailure {
     dependency_name: String,
     request: &'static str,
     message: String,
+}
+
+struct SelectedUpdate {
+    name: String,
+    version: String,
+    kind: DependencyKind,
+    ecosystem: Ecosystem,
+    manifest_path: Option<PathBuf>,
 }
 
 pub struct DepPilotView {
@@ -234,7 +243,7 @@ impl DepPilotView {
                         parsed.extend(
                             dependencies
                                 .into_iter()
-                                .map(|dependency| (None, dependency)),
+                                .map(|dependency| (None, None, dependency)),
                         );
                     }
                     Err(error) => errors.push(format!("{}: package.json: {error}", project.name)),
@@ -245,6 +254,8 @@ impl DepPilotView {
                 match cargo::parse_workspace(&project.path) {
                     Ok(workspace_crates) => {
                         for workspace_crate in workspace_crates {
+                            let crate_name = workspace_crate.name;
+                            let manifest_path = workspace_crate.manifest_path;
                             let mut dependencies = workspace_crate.dependencies;
                             if let Err(error) = cargo::apply_lock_versions(
                                 &project.path.join("Cargo.lock"),
@@ -252,11 +263,15 @@ impl DepPilotView {
                             ) {
                                 errors.push(format!(
                                     "{} / {}: Cargo.lock: {error}",
-                                    project.name, workspace_crate.name
+                                    project.name, crate_name
                                 ));
                             }
                             parsed.extend(dependencies.into_iter().map(|dependency| {
-                                (Some(workspace_crate.name.clone()), dependency)
+                                (
+                                    Some(crate_name.clone()),
+                                    Some(manifest_path.clone()),
+                                    dependency,
+                                )
                             }));
                         }
                     }
@@ -268,10 +283,11 @@ impl DepPilotView {
             rows.extend(
                 parsed
                     .into_iter()
-                    .map(|(crate_name, dependency)| DependencyRow {
+                    .map(|(crate_name, manifest_path, dependency)| DependencyRow {
                         project_index: index,
                         project_name: project.name.clone(),
                         crate_name,
+                        manifest_path,
                         dependency,
                         latest: None,
                     }),
@@ -470,14 +486,6 @@ impl DepPilotView {
             self.upgrade_confirmation = false;
             return;
         };
-        if selected_rows
-            .iter()
-            .any(|row| row.dependency.ecosystem != Ecosystem::Npm)
-        {
-            self.status = "npm/pnpm 라이브러리만 이 업데이트 기능으로 변경할 수 있습니다".into();
-            self.upgrade_confirmation = false;
-            return;
-        }
         if selected_rows.iter().any(|row| row.latest.is_none()) {
             self.status = "먼저 최신 버전 + OSV 검사를 실행하세요".into();
             self.upgrade_confirmation = false;
@@ -499,58 +507,49 @@ impl DepPilotView {
             }
             _ => {}
         }
-        let selected: Vec<_> = selected_rows
+        let selected = selected_rows
             .into_iter()
             .filter_map(|row| {
-                row.latest.as_ref().map(|latest| {
-                    (
-                        row.dependency.name.clone(),
-                        latest.clone(),
-                        row.dependency.kind,
-                    )
+                row.latest.as_ref().map(|latest| SelectedUpdate {
+                    name: row.dependency.name.clone(),
+                    version: latest.clone(),
+                    kind: row.dependency.kind,
+                    ecosystem: row.dependency.ecosystem,
+                    manifest_path: row.manifest_path.clone(),
                 })
             })
-            .collect();
-        let manager = if project_path.join("pnpm-lock.yaml").exists() {
-            "pnpm"
+            .collect::<Vec<_>>();
+        let has_npm_updates = selected
+            .iter()
+            .any(|update| update.ecosystem == Ecosystem::Npm);
+        let manager = if !has_npm_updates {
+            None
+        } else if project_path.join("pnpm-lock.yaml").exists() {
+            Some("pnpm")
         } else if project_path.join("package-lock.json").exists() {
-            "npm"
+            Some("npm")
         } else {
             self.status = "package-lock.json 또는 pnpm-lock.yaml을 찾지 못했습니다".into();
             self.upgrade_confirmation = false;
             return;
         };
+        if selected
+            .iter()
+            .any(|update| update.ecosystem == Ecosystem::Cargo && update.manifest_path.is_none())
+        {
+            self.status = "Cargo.toml 경로를 확인할 수 없어 업데이트를 중단했습니다".into();
+            self.upgrade_confirmation = false;
+            return;
+        }
         self.busy = true;
         self.upgrade_confirmation = false;
-        self.status = format!("{manager}로 선택 항목을 업데이트 중...");
-        let manager = manager.to_owned();
+        self.status = "선택한 npm/Cargo 라이브러리를 업데이트 중...".into();
+        let manager = manager.map(str::to_owned);
         let task = cx.background_executor().spawn(async move {
-            let executable = if cfg!(windows) {
-                format!("{manager}.cmd")
-            } else {
-                manager.clone()
-            };
-            for development in [false, true] {
-                let packages: Vec<_> = selected
-                    .iter()
-                    .filter(|(_, _, kind)| (*kind == DependencyKind::Development) == development)
-                    .map(|(name, latest, _)| format!("{name}@{latest}"))
-                    .collect();
-                if packages.is_empty() {
-                    continue;
-                }
-                let mut command = Command::new(&executable);
-                command.current_dir(&project_path);
-                command.arg(if manager == "pnpm" { "add" } else { "install" });
-                if development {
-                    command.arg("-D");
-                }
-                command.args(&packages);
-                let output = command.output().map_err(|error| error.to_string())?;
-                if !output.status.success() {
-                    return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
-                }
+            if let Some(manager) = manager {
+                execute_npm_updates(&manager, &project_path, &selected)?;
             }
+            execute_cargo_updates(&selected)?;
             Ok::<(), String>(())
         });
         cx.spawn(async move |view, cx| {
@@ -1571,6 +1570,87 @@ fn severity_label(severity: deppilot_core::vulnerability::Severity) -> &'static 
         deppilot_core::vulnerability::Severity::Medium => "MEDIUM",
         deppilot_core::vulnerability::Severity::Low => "LOW",
         deppilot_core::vulnerability::Severity::Unknown => "UNKNOWN",
+    }
+}
+
+fn execute_npm_updates(
+    manager: &str,
+    project_path: &std::path::Path,
+    updates: &[SelectedUpdate],
+) -> Result<(), String> {
+    let executable = if cfg!(windows) {
+        format!("{manager}.cmd")
+    } else {
+        manager.to_owned()
+    };
+    for development in [false, true] {
+        let packages = updates
+            .iter()
+            .filter(|update| update.ecosystem == Ecosystem::Npm)
+            .filter(|update| (update.kind == DependencyKind::Development) == development)
+            .map(|update| format!("{}@{}", update.name, update.version))
+            .collect::<Vec<_>>();
+        if packages.is_empty() {
+            continue;
+        }
+        let mut command = Command::new(&executable);
+        command.current_dir(project_path);
+        command.arg(if manager == "pnpm" { "add" } else { "install" });
+        if development {
+            command.arg("-D");
+        }
+        command.args(&packages);
+        run_update_command(command, &format!("{manager} {}", packages.join(" ")))?;
+    }
+    Ok(())
+}
+
+fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
+    for update in updates
+        .iter()
+        .filter(|update| update.ecosystem == Ecosystem::Cargo)
+    {
+        let Some(manifest_path) = &update.manifest_path else {
+            return Err(format!("{}의 Cargo.toml 경로가 없습니다", update.name));
+        };
+        let package = format!("{}@{}", update.name, update.version);
+        let mut command = Command::new("cargo");
+        command
+            .arg("add")
+            .arg(&package)
+            .arg("--manifest-path")
+            .arg(manifest_path);
+        match update.kind {
+            DependencyKind::Direct => {}
+            DependencyKind::Development => {
+                command.arg("--dev");
+            }
+            DependencyKind::Build => {
+                command.arg("--build");
+            }
+            DependencyKind::Transitive => {
+                return Err(format!(
+                    "전이 의존성 {}은 직접 업데이트할 수 없습니다",
+                    update.name
+                ));
+            }
+        }
+        run_update_command(command, &format!("cargo add {package}"))?;
+    }
+    Ok(())
+}
+
+fn run_update_command(mut command: Command, description: &str) -> Result<(), String> {
+    let output = command
+        .output()
+        .map_err(|error| format!("{description}: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{description}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
     }
 }
 pub fn open(cx: &mut App) {

@@ -1,3 +1,4 @@
+use deppilot_core::DependencyKind;
 use deppilot_integrations::cargo::{parse_manifest, parse_workspace};
 use std::fs;
 
@@ -16,6 +17,7 @@ fn includes_build_dependencies() {
     assert_eq!(dependencies.len(), 1);
     assert_eq!(dependencies[0].name, "tauri-build");
     assert_eq!(dependencies[0].requirement, "2.8.0");
+    assert_eq!(dependencies[0].kind, DependencyKind::Build);
 }
 
 #[test]

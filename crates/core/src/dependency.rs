@@ -19,6 +19,7 @@ impl Ecosystem {
 pub enum DependencyKind {
     Direct,
     Development,
+    Build,
     Transitive,
 }
 

@@ -82,7 +82,7 @@ pub fn parse_manifest(path: &Path) -> Result<Vec<Dependency>, CargoManifestError
                 ecosystem: Ecosystem::Cargo,
                 requirement: requirement(&v),
                 current_version: None,
-                kind: DependencyKind::Development,
+                kind: DependencyKind::Build,
             }),
     );
     Ok(out)
