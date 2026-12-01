@@ -1,5 +1,6 @@
 use deppilot_core::DependencyKind;
-use deppilot_integrations::cargo::{parse_manifest, parse_workspace};
+use deppilot_core::{Dependency, Ecosystem};
+use deppilot_integrations::cargo::{apply_lock_versions, parse_manifest, parse_workspace};
 use std::fs;
 
 #[test]
@@ -76,4 +77,26 @@ fn reads_workspace_dependencies_once_and_skips_inherited_member_entries() {
     assert_eq!(workspace.dependencies[0].requirement, "1.0.229");
     assert_eq!(member.dependencies.len(), 1);
     assert_eq!(member.dependencies[0].name, "thiserror");
+}
+
+#[test]
+fn lock_version_must_match_manifest_requirement() {
+    let directory = tempfile::tempdir().unwrap();
+    let lockfile = directory.path().join("Cargo.lock");
+    fs::write(
+        &lockfile,
+        "[[package]]\nname='thiserror'\nversion='1.0.69'\n\n[[package]]\nname='thiserror'\nversion='2.0.21'\n",
+    )
+    .unwrap();
+    let mut dependencies = vec![Dependency {
+        name: "thiserror".into(),
+        ecosystem: Ecosystem::Cargo,
+        requirement: "2.0.21".into(),
+        current_version: None,
+        kind: DependencyKind::Direct,
+    }];
+
+    apply_lock_versions(&lockfile, &mut dependencies).unwrap();
+
+    assert_eq!(dependencies[0].current_version.as_deref(), Some("2.0.21"));
 }

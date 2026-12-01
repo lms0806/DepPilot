@@ -1,4 +1,5 @@
 use deppilot_core::{Dependency, DependencyKind, Ecosystem};
+use semver::{Version, VersionReq};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashSet},
@@ -213,11 +214,23 @@ pub fn apply_lock_versions(
     }
     let lock: CargoLock = toml::from_str(&fs::read_to_string(path)?)?;
     for dependency in dependencies {
+        let requirement = VersionReq::parse(&dependency.requirement).ok();
         dependency.current_version = lock
             .package
             .iter()
-            .find(|p| p.name == dependency.name)
-            .map(|p| p.version.clone());
+            .filter(|package| package.name == dependency.name)
+            .filter_map(|package| {
+                Version::parse(&package.version)
+                    .ok()
+                    .filter(|version| {
+                        requirement
+                            .as_ref()
+                            .is_none_or(|requirement| requirement.matches(version))
+                    })
+                    .map(|version| (version, package.version.as_str()))
+            })
+            .max_by(|(left, _), (right, _)| left.cmp(right))
+            .map(|(_, version)| version.to_owned());
     }
     Ok(())
 }
