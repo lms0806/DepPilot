@@ -211,6 +211,24 @@ impl DepPilotView {
         self.save();
         self.status = format!("프로젝트 {removed_count}개 등록을 삭제했습니다 (폴더는 유지됨)");
     }
+    fn toggle_all_projects(&mut self) {
+        let project_count = self.config.projects.len();
+        if project_count == 0 {
+            self.status = "등록된 프로젝트가 없습니다".into();
+            return;
+        }
+        let all_selected = self.selected_projects.len() == project_count
+            && (0..project_count).all(|index| self.selected_projects.contains(&index));
+        if all_selected {
+            self.selected_projects.clear();
+            self.selected_project = None;
+            self.status = "모든 프로젝트 선택을 해제했습니다".into();
+        } else {
+            self.selected_projects = (0..project_count).collect();
+            self.selected_project = Some(0);
+            self.status = format!("프로젝트 {project_count}개를 모두 선택했습니다");
+        }
+    }
     fn scan_selected(&mut self) {
         if self.selected_projects.is_empty() {
             self.status = "먼저 프로젝트를 선택하세요".into();
@@ -636,6 +654,9 @@ impl DepPilotView {
             )
     }
     fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let all_selected = !self.config.projects.is_empty()
+            && self.selected_projects.len() == self.config.projects.len()
+            && (0..self.config.projects.len()).all(|index| self.selected_projects.contains(&index));
         let mut list = div().flex().flex_col().gap_2();
         for (index, project) in self.config.projects.iter().enumerate() {
             let selected = self.selected_projects.contains(&index);
@@ -690,6 +711,19 @@ impl DepPilotView {
                         div()
                             .flex()
                             .gap_2()
+                            .child(
+                                Self::button(if all_selected {
+                                    "전체 선택 해제"
+                                } else {
+                                    "모든 프로젝트 선택"
+                                })
+                                .on_click(cx.listener(
+                                    |this, _, _, cx| {
+                                        this.toggle_all_projects();
+                                        cx.notify();
+                                    },
+                                )),
+                            )
                             .child(
                                 Self::button("+ 폴더 등록").on_click(cx.listener(Self::add_folder)),
                             )
