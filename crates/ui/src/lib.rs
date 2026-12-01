@@ -2,7 +2,7 @@ use deppilot_core::{
     Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind,
     Vulnerability, classify_update, summarize_updates,
 };
-use deppilot_integrations::{cargo, npm, osv, registry::HttpRegistry};
+use deppilot_integrations::{audit, cargo, npm, osv, registry::HttpRegistry};
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
 use gpui::{
     App, Context, Entity, IntoElement, PathPromptOptions, Render, SharedString, Window, div,
@@ -85,6 +85,7 @@ pub struct DepPilotView {
     busy: bool,
     selected_dependencies: HashSet<String>,
     collapsed_dependency_projects: HashSet<usize>,
+    collapsed_security_projects: HashSet<String>,
     hide_up_to_date_dependencies: bool,
     upgrade_confirmation: bool,
     commit_input: Entity<CommitInput>,
@@ -118,6 +119,7 @@ impl DepPilotView {
             busy: false,
             selected_dependencies: HashSet::new(),
             collapsed_dependency_projects: HashSet::new(),
+            collapsed_security_projects: HashSet::new(),
             hide_up_to_date_dependencies: false,
             upgrade_confirmation: false,
             commit_input: cx.new(CommitInput::new),
@@ -273,6 +275,7 @@ impl DepPilotView {
         self.selected_git_file = None;
         self.selected_dependencies.clear();
         self.collapsed_dependency_projects.clear();
+        self.collapsed_security_projects.clear();
         self.upgrade_confirmation = false;
         self.save();
         self.status = format!("프로젝트 {removed_count}개 등록을 삭제했습니다 (폴더는 유지됨)");
@@ -417,6 +420,11 @@ impl DepPilotView {
         self.status = "최신 버전과 취약점을 확인 중...".into();
         self.request_failures.clear();
         let rows = self.dependencies.clone();
+        let audit_projects = self
+            .selected_projects
+            .iter()
+            .filter_map(|index| self.config.projects.get(*index).cloned())
+            .collect::<Vec<_>>();
         let task =
             cx.background_executor().spawn(async move {
                 let worker_count = rows.len().min(8);
@@ -494,6 +502,65 @@ impl DepPilotView {
                     rows.push(row);
                     failures.append(&mut request_failures);
                 }
+                for project in audit_projects {
+                    let npm_manager = if project.path.join("pnpm-lock.yaml").exists() {
+                        Some("pnpm")
+                    } else if project.path.join("package-lock.json").exists() {
+                        Some("npm")
+                    } else {
+                        None
+                    };
+                    if let Some(manager) = npm_manager {
+                        match audit::npm(&project.path, manager) {
+                            Ok(audit_findings) => {
+                                found.extend(audit_findings.into_iter().map(|finding| {
+                                    SecurityFinding {
+                                        project_name: project.name.clone(),
+                                        crate_name: None,
+                                        dependency_name: finding.package_name,
+                                        vulnerability: finding.vulnerability,
+                                    }
+                                }));
+                            }
+                            Err(error) => failures.push(RequestFailure {
+                                project_name: project.name.clone(),
+                                crate_name: None,
+                                dependency_name: "프로젝트 전체".into(),
+                                request: "npm audit",
+                                message: error.to_string(),
+                            }),
+                        }
+                    }
+                    if project.path.join("Cargo.lock").exists() {
+                        match audit::cargo(&project.path) {
+                            Ok(audit_findings) => {
+                                found.extend(audit_findings.into_iter().map(|finding| {
+                                    SecurityFinding {
+                                        project_name: project.name.clone(),
+                                        crate_name: None,
+                                        dependency_name: finding.package_name,
+                                        vulnerability: finding.vulnerability,
+                                    }
+                                }));
+                            }
+                            Err(error) => failures.push(RequestFailure {
+                                project_name: project.name.clone(),
+                                crate_name: None,
+                                dependency_name: "프로젝트 전체".into(),
+                                request: "cargo audit",
+                                message: error.to_string(),
+                            }),
+                        }
+                    }
+                }
+                let mut seen = HashSet::new();
+                found.retain(|finding| {
+                    seen.insert((
+                        finding.project_name.clone(),
+                        finding.dependency_name.clone(),
+                        finding.vulnerability.id.clone(),
+                    ))
+                });
                 found.sort_by(|left, right| {
                     severity_rank(right.vulnerability.severity)
                         .cmp(&severity_rank(left.vulnerability.severity))
@@ -1088,7 +1155,7 @@ impl DepPilotView {
             ))
             .child(list)
     }
-    fn security(&self) -> gpui::Div {
+    fn security(&self, cx: &mut Context<Self>) -> gpui::Div {
         let severity_count = |severity| {
             self.vulnerabilities
                 .iter()
@@ -1119,54 +1186,69 @@ impl DepPilotView {
                 Severity::Unknown,
                 severity_count(Severity::Unknown),
             ));
-        let mut findings = div().flex().flex_col().gap_2();
+        let mut project_names = Vec::new();
         for finding in &self.vulnerabilities {
-            let vulnerability = &finding.vulnerability;
-            let location = finding.crate_name.as_ref().map_or_else(
-                || finding.project_name.clone(),
-                |crate_name| format!("{} / {crate_name}", finding.project_name),
-            );
-            let aliases = if vulnerability.aliases.is_empty() {
-                "별칭 없음".to_owned()
-            } else {
-                vulnerability.aliases.join(", ")
-            };
-            let advisory = vulnerability
-                .advisory_url
-                .clone()
-                .unwrap_or_else(|| "공지 링크 없음".into());
-            findings = findings.child(
+            if !project_names.contains(&finding.project_name) {
+                project_names.push(finding.project_name.clone());
+            }
+        }
+        let mut findings = div().flex().flex_col().gap_3();
+        for project_name in project_names {
+            let project_findings = self
+                .vulnerabilities
+                .iter()
+                .filter(|finding| finding.project_name == project_name)
+                .collect::<Vec<_>>();
+            let collapsed = self.collapsed_security_projects.contains(&project_name);
+            let critical = project_findings
+                .iter()
+                .filter(|finding| finding.vulnerability.severity == Severity::Critical)
+                .count();
+            let high = project_findings
+                .iter()
+                .filter(|finding| finding.vulnerability.severity == Severity::High)
+                .count();
+            let header_project_name = project_name.clone();
+            let mut project_group = div().flex().flex_col().gap_2().child(
                 div()
+                    .id(SharedString::from(format!(
+                        "security-project-{project_name}"
+                    )))
                     .p_3()
                     .rounded_md()
-                    .bg(rgb(0x3f1d2e))
-                    .child(
-                        div()
-                            .flex()
-                            .justify_between()
-                            .items_center()
-                            .child(format!("{} · {}", location, finding.dependency_name))
-                            .child(
-                                div()
-                                    .px_2()
-                                    .py_1()
-                                    .rounded_md()
-                                    .bg(severity_color(vulnerability.severity))
-                                    .child(severity_label(vulnerability.severity)),
-                            ),
-                    )
-                    .child(div().mt_2().child(vulnerability.id.clone()))
-                    .child(
-                        div().text_sm().child(
-                            vulnerability
-                                .summary
-                                .clone()
-                                .unwrap_or_else(|| "설명 없음".into()),
-                        ),
-                    )
-                    .child(div().mt_2().text_sm().child(format!("별칭: {aliases}")))
-                    .child(div().text_sm().child(format!("공지: {advisory}"))),
+                    .bg(rgb(0x1e293b))
+                    .cursor_pointer()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(format!(
+                        "{} {}",
+                        if collapsed { "▶" } else { "▼" },
+                        project_name
+                    ))
+                    .child(format!(
+                        "전체 {} · CRITICAL {} · HIGH {}",
+                        project_findings.len(),
+                        critical,
+                        high
+                    ))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this
+                            .collapsed_security_projects
+                            .remove(&header_project_name)
+                        {
+                            this.collapsed_security_projects
+                                .insert(header_project_name.clone());
+                        }
+                        cx.notify();
+                    })),
             );
+            if !collapsed {
+                for finding in project_findings {
+                    project_group = project_group.child(security_finding_card(finding, cx));
+                }
+            }
+            findings = findings.child(project_group);
         }
         let mut failures = div().flex().flex_col().gap_2();
         for failure in &self.request_failures {
@@ -1667,7 +1749,7 @@ impl Render for DepPilotView {
             Page::Dashboard => self.dashboard(),
             Page::Projects => self.projects(cx),
             Page::Dependencies => self.dependency_page(cx),
-            Page::Security => self.security(),
+            Page::Security => self.security(cx),
             Page::Git => self.git(cx),
             Page::Settings => self.settings(cx),
         };
@@ -1921,6 +2003,77 @@ fn security_severity_badge(severity: Severity, count: usize) -> gpui::Div {
         .bg(severity_color(severity))
         .text_color(rgb(0xffffff))
         .child(format!("{} {count}", severity_label(severity)))
+}
+
+fn security_finding_card(finding: &SecurityFinding, cx: &mut Context<DepPilotView>) -> gpui::Div {
+    let vulnerability = &finding.vulnerability;
+    let location = finding.crate_name.as_ref().map_or_else(
+        || finding.dependency_name.clone(),
+        |crate_name| format!("{crate_name} · {}", finding.dependency_name),
+    );
+    let aliases = if vulnerability.aliases.is_empty() {
+        "별칭 없음".to_owned()
+    } else {
+        vulnerability.aliases.join(", ")
+    };
+    let mut card = div()
+        .p_3()
+        .rounded_md()
+        .bg(rgb(0x3f1d2e))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .child(location)
+                .child(
+                    div()
+                        .px_2()
+                        .py_1()
+                        .rounded_md()
+                        .bg(severity_color(vulnerability.severity))
+                        .child(severity_label(vulnerability.severity)),
+                ),
+        )
+        .child(div().mt_2().child(vulnerability.id.clone()))
+        .child(
+            div().text_sm().child(
+                vulnerability
+                    .summary
+                    .clone()
+                    .unwrap_or_else(|| "설명 없음".into()),
+            ),
+        )
+        .child(div().mt_2().text_sm().child(format!("별칭: {aliases}")));
+    if !vulnerability.fixed_versions.is_empty() {
+        card = card.child(div().text_sm().child(format!(
+            "수정 버전: {}",
+            vulnerability.fixed_versions.join(", ")
+        )));
+    }
+    if let Some(url) = vulnerability
+        .advisory_url
+        .as_ref()
+        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+    {
+        let open_url = url.clone();
+        card = card.child(
+            div()
+                .id(SharedString::from(format!(
+                    "advisory-link-{}",
+                    vulnerability.id
+                )))
+                .mt_1()
+                .text_sm()
+                .text_color(rgb(0x60a5fa))
+                .cursor_pointer()
+                .child(format!("공지 열기: {url}"))
+                .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open_url))),
+        );
+    } else {
+        card = card.child(div().text_sm().child("공지 링크 없음"));
+    }
+    card
 }
 
 fn execute_npm_updates(
