@@ -1,6 +1,6 @@
 use deppilot_core::{
-    Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, UpdateKind, Vulnerability,
-    classify_update,
+    Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind,
+    Vulnerability, classify_update,
 };
 use deppilot_integrations::{cargo, npm, osv, registry::HttpRegistry};
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
@@ -410,6 +410,10 @@ impl DepPilotView {
                     rows.push(row);
                     failures.append(&mut request_failures);
                 }
+                found.sort_by(|left, right| {
+                    severity_rank(right.vulnerability.severity)
+                        .cmp(&severity_rank(left.vulnerability.severity))
+                });
                 (rows, found, failures)
             });
         cx.spawn(async move |view, cx| {
@@ -941,6 +945,36 @@ impl DepPilotView {
             .child(list)
     }
     fn security(&self) -> gpui::Div {
+        let severity_count = |severity| {
+            self.vulnerabilities
+                .iter()
+                .filter(|finding| finding.vulnerability.severity == severity)
+                .count()
+        };
+        let severity_summary = div()
+            .flex()
+            .flex_wrap()
+            .gap_2()
+            .child(security_severity_badge(
+                Severity::Critical,
+                severity_count(Severity::Critical),
+            ))
+            .child(security_severity_badge(
+                Severity::High,
+                severity_count(Severity::High),
+            ))
+            .child(security_severity_badge(
+                Severity::Medium,
+                severity_count(Severity::Medium),
+            ))
+            .child(security_severity_badge(
+                Severity::Low,
+                severity_count(Severity::Low),
+            ))
+            .child(security_severity_badge(
+                Severity::Unknown,
+                severity_count(Severity::Unknown),
+            ));
         let mut findings = div().flex().flex_col().gap_2();
         for finding in &self.vulnerabilities {
             let vulnerability = &finding.vulnerability;
@@ -973,7 +1007,7 @@ impl DepPilotView {
                                     .px_2()
                                     .py_1()
                                     .rounded_md()
-                                    .bg(rgb(0xef4444))
+                                    .bg(severity_color(vulnerability.severity))
                                     .child(severity_label(vulnerability.severity)),
                             ),
                     )
@@ -1019,6 +1053,10 @@ impl DepPilotView {
             .flex_col()
             .gap_4()
             .child(div().text_2xl().child("Security"))
+            .when(
+                self.security_checked && !self.vulnerabilities.is_empty(),
+                |content| content.child(severity_summary),
+            )
             .child(if !self.security_checked {
                 div().child("Dependencies에서 최신 버전 + OSV 검사를 실행하세요.")
             } else if self.vulnerabilities.is_empty() && self.request_failures.is_empty() {
@@ -1567,14 +1605,44 @@ fn update_count_badge(label: &'static str, count: usize, color: gpui::Rgba) -> g
         .text_sm()
         .child(format!("{label} {count}"))
 }
-fn severity_label(severity: deppilot_core::vulnerability::Severity) -> &'static str {
+fn severity_rank(severity: Severity) -> u8 {
     match severity {
-        deppilot_core::vulnerability::Severity::Critical => "CRITICAL",
-        deppilot_core::vulnerability::Severity::High => "HIGH",
-        deppilot_core::vulnerability::Severity::Medium => "MEDIUM",
-        deppilot_core::vulnerability::Severity::Low => "LOW",
-        deppilot_core::vulnerability::Severity::Unknown => "UNKNOWN",
+        Severity::Critical => 4,
+        Severity::High => 3,
+        Severity::Medium => 2,
+        Severity::Low => 1,
+        Severity::Unknown => 0,
     }
+}
+
+fn severity_label(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Critical => "CRITICAL",
+        Severity::High => "HIGH",
+        Severity::Medium => "MEDIUM",
+        Severity::Low => "LOW",
+        Severity::Unknown => "UNKNOWN",
+    }
+}
+
+fn severity_color(severity: Severity) -> gpui::Rgba {
+    match severity {
+        Severity::Critical => rgb(0x991b1b),
+        Severity::High => rgb(0xef4444),
+        Severity::Medium => rgb(0xf59e0b),
+        Severity::Low => rgb(0x3b82f6),
+        Severity::Unknown => rgb(0x64748b),
+    }
+}
+
+fn security_severity_badge(severity: Severity, count: usize) -> gpui::Div {
+    div()
+        .px_3()
+        .py_2()
+        .rounded_md()
+        .bg(severity_color(severity))
+        .text_color(rgb(0xffffff))
+        .child(format!("{} {count}", severity_label(severity)))
 }
 
 fn execute_npm_updates(

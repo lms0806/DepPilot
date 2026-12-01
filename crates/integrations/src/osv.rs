@@ -1,4 +1,4 @@
-use deppilot_core::{Dependency, Vulnerability};
+use deppilot_core::{Dependency, Severity, Vulnerability};
 use serde::{Deserialize, Serialize};
 use std::sync::OnceLock;
 use thiserror::Error;
@@ -44,10 +44,159 @@ struct OsvVuln {
     aliases: Vec<String>,
     summary: Option<String>,
     references: Option<Vec<Reference>>,
+    #[serde(default)]
+    severity: Vec<OsvSeverity>,
+    #[serde(default)]
+    database_specific: serde_json::Value,
+}
+#[derive(Deserialize)]
+struct OsvSeverity {
+    score: String,
 }
 #[derive(Deserialize)]
 struct Reference {
     url: String,
+}
+
+fn named_severity(value: &str) -> Option<Severity> {
+    match value.to_ascii_uppercase().as_str() {
+        "CRITICAL" => Some(Severity::Critical),
+        "HIGH" => Some(Severity::High),
+        "MODERATE" | "MEDIUM" => Some(Severity::Medium),
+        "LOW" => Some(Severity::Low),
+        _ => None,
+    }
+}
+
+fn round_up_one_decimal(value: f64) -> f64 {
+    (value * 10.0).ceil() / 10.0
+}
+
+fn cvss_metric<'a>(vector: &'a str, name: &str) -> Option<&'a str> {
+    vector
+        .split('/')
+        .find_map(|metric| metric.split_once(':').filter(|(key, _)| *key == name))
+        .map(|(_, value)| value)
+}
+
+fn cvss_v3_score(vector: &str) -> Option<f64> {
+    if !vector.starts_with("CVSS:3.") {
+        return None;
+    }
+    let scope_changed = cvss_metric(vector, "S")? == "C";
+    let av = match cvss_metric(vector, "AV")? {
+        "N" => 0.85,
+        "A" => 0.62,
+        "L" => 0.55,
+        "P" => 0.20,
+        _ => return None,
+    };
+    let ac = match cvss_metric(vector, "AC")? {
+        "L" => 0.77,
+        "H" => 0.44,
+        _ => return None,
+    };
+    let pr = match (scope_changed, cvss_metric(vector, "PR")?) {
+        (_, "N") => 0.85,
+        (false, "L") => 0.62,
+        (false, "H") => 0.27,
+        (true, "L") => 0.68,
+        (true, "H") => 0.50,
+        _ => return None,
+    };
+    let ui = match cvss_metric(vector, "UI")? {
+        "N" => 0.85,
+        "R" => 0.62,
+        _ => return None,
+    };
+    let impact_weight = |metric| match metric {
+        "H" => Some(0.56),
+        "L" => Some(0.22),
+        "N" => Some(0.0),
+        _ => None,
+    };
+    let confidentiality = impact_weight(cvss_metric(vector, "C")?)?;
+    let integrity = impact_weight(cvss_metric(vector, "I")?)?;
+    let availability = impact_weight(cvss_metric(vector, "A")?)?;
+    let impact_subscore: f64 =
+        1.0 - (1.0 - confidentiality) * (1.0 - integrity) * (1.0 - availability);
+    let impact = if scope_changed {
+        7.52 * (impact_subscore - 0.029) - 3.25 * (impact_subscore - 0.02).powi(15)
+    } else {
+        6.42 * impact_subscore
+    };
+    if impact <= 0.0 {
+        return Some(0.0);
+    }
+    let exploitability = 8.22 * av * ac * pr * ui;
+    let base = if scope_changed {
+        (1.08_f64 * (impact + exploitability)).min(10.0_f64)
+    } else {
+        (impact + exploitability).min(10.0_f64)
+    };
+    Some(round_up_one_decimal(base))
+}
+
+fn severity_from_score(score: f64) -> Severity {
+    if score >= 9.0 {
+        Severity::Critical
+    } else if score >= 7.0 {
+        Severity::High
+    } else if score >= 4.0 {
+        Severity::Medium
+    } else if score > 0.0 {
+        Severity::Low
+    } else {
+        Severity::Unknown
+    }
+}
+
+pub fn classify_severity(score: &str) -> Severity {
+    named_severity(score)
+        .or_else(|| score.parse::<f64>().ok().map(severity_from_score))
+        .or_else(|| cvss_v3_score(score).map(severity_from_score))
+        .unwrap_or(Severity::Unknown)
+}
+
+fn severity_rank(severity: Severity) -> u8 {
+    match severity {
+        Severity::Critical => 4,
+        Severity::High => 3,
+        Severity::Medium => 2,
+        Severity::Low => 1,
+        Severity::Unknown => 0,
+    }
+}
+
+fn vulnerability_severity(vulnerability: &OsvVuln) -> Severity {
+    let database_severity = vulnerability
+        .database_specific
+        .get("severity")
+        .and_then(serde_json::Value::as_str)
+        .map(classify_severity)
+        .unwrap_or(Severity::Unknown);
+    vulnerability
+        .severity
+        .iter()
+        .map(|item| classify_severity(&item.score))
+        .chain(std::iter::once(database_severity))
+        .max_by_key(|severity| severity_rank(*severity))
+        .unwrap_or(Severity::Unknown)
+}
+
+fn into_vulnerability(vulnerability: OsvVuln) -> Vulnerability {
+    let severity = vulnerability_severity(&vulnerability);
+    Vulnerability {
+        id: vulnerability.id,
+        aliases: vulnerability.aliases,
+        summary: vulnerability.summary,
+        severity,
+        advisory_url: vulnerability
+            .references
+            .and_then(|mut references| references.pop())
+            .map(|reference| reference.url),
+        fixed_versions: vec![],
+    }
 }
 impl OsvClient {
     pub async fn query(&self, d: &Dependency) -> Result<Vec<Vulnerability>, OsvError> {
@@ -69,18 +218,7 @@ impl OsvClient {
             .error_for_status()?
             .json()
             .await?;
-        Ok(response
-            .vulns
-            .into_iter()
-            .map(|v| Vulnerability {
-                id: v.id,
-                aliases: v.aliases,
-                summary: v.summary,
-                severity: deppilot_core::vulnerability::Severity::Unknown,
-                advisory_url: v.references.and_then(|mut r| r.pop()).map(|r| r.url),
-                fixed_versions: vec![],
-            })
-            .collect())
+        Ok(response.vulns.into_iter().map(into_vulnerability).collect())
     }
 }
 
@@ -100,16 +238,5 @@ pub fn query_blocking(d: &Dependency) -> Result<Vec<Vulnerability>, OsvError> {
         .send()?
         .error_for_status()?
         .json()?;
-    Ok(response
-        .vulns
-        .into_iter()
-        .map(|v| Vulnerability {
-            id: v.id,
-            aliases: v.aliases,
-            summary: v.summary,
-            severity: deppilot_core::vulnerability::Severity::Unknown,
-            advisory_url: v.references.and_then(|mut r| r.pop()).map(|r| r.url),
-            fixed_versions: vec![],
-        })
-        .collect())
+    Ok(response.vulns.into_iter().map(into_vulnerability).collect())
 }
