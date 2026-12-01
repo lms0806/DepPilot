@@ -1,0 +1,44 @@
+use deppilot_storage::config::AppConfig;
+
+#[test]
+fn defaults_auto_check_interval_to_ten_minutes() {
+    let config: AppConfig = serde_json::from_str(
+        r#"{
+            "projects": [],
+            "settings": {
+                "auto_scan": true,
+                "scan_interval_minutes": 60,
+                "check_vulnerabilities": true,
+                "check_updates": true
+            }
+        }"#,
+    )
+    .unwrap();
+
+    assert_eq!(config.settings.scan_interval_seconds, 600);
+}
+
+#[test]
+fn migrates_the_removed_ten_second_test_interval() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    std::fs::write(
+        &path,
+        r#"{
+            "projects": [],
+            "settings": {
+                "auto_scan": true,
+                "scan_interval_minutes": 0,
+                "scan_interval_seconds": 10,
+                "check_vulnerabilities": true,
+                "check_updates": true
+            }
+        }"#,
+    )
+    .unwrap();
+
+    let config = AppConfig::load(&path).unwrap();
+
+    assert_eq!(config.settings.scan_interval_seconds, 600);
+    assert_eq!(config.settings.scan_interval_minutes, 10);
+}

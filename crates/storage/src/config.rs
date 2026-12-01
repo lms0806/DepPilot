@@ -14,14 +14,20 @@ pub struct RegisteredProject {
 pub struct Settings {
     pub auto_scan: bool,
     pub scan_interval_minutes: u64,
+    #[serde(default = "default_scan_interval_seconds")]
+    pub scan_interval_seconds: u64,
     pub check_vulnerabilities: bool,
     pub check_updates: bool,
+}
+fn default_scan_interval_seconds() -> u64 {
+    600
 }
 impl Default for Settings {
     fn default() -> Self {
         Self {
             auto_scan: true,
-            scan_interval_minutes: 60,
+            scan_interval_minutes: 10,
+            scan_interval_seconds: default_scan_interval_seconds(),
             check_vulnerabilities: true,
             check_updates: true,
         }
@@ -48,7 +54,12 @@ impl AppConfig {
         if !path.exists() {
             return Ok(Self::default());
         }
-        Ok(serde_json::from_str(&fs::read_to_string(path)?)?)
+        let mut config: Self = serde_json::from_str(&fs::read_to_string(path)?)?;
+        if config.settings.scan_interval_seconds == 10 {
+            config.settings.scan_interval_seconds = 600;
+            config.settings.scan_interval_minutes = 10;
+        }
+        Ok(config)
     }
     pub fn save(&self, path: &Path) -> Result<(), ConfigError> {
         if let Some(parent) = path.parent() {

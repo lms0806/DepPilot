@@ -13,6 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 mod commit_input;
@@ -87,6 +88,7 @@ pub struct DepPilotView {
     hide_up_to_date_dependencies: bool,
     upgrade_confirmation: bool,
     commit_input: Entity<CommitInput>,
+    auto_check_generation: u64,
 }
 
 impl DepPilotView {
@@ -96,7 +98,7 @@ impl DepPilotView {
             Ok(c) => (c, "준비됨".into()),
             Err(e) => (AppConfig::default(), format!("설정 로드 실패: {e}")),
         };
-        Self {
+        let mut view = Self {
             page: Page::Dashboard,
             config,
             config_path,
@@ -119,13 +121,77 @@ impl DepPilotView {
             hide_up_to_date_dependencies: false,
             upgrade_confirmation: false,
             commit_input: cx.new(CommitInput::new),
-        }
+            auto_check_generation: 0,
+        };
+        view.restart_auto_check(cx);
+        view
     }
     fn save(&mut self) {
         self.status = match self.config.save(&self.config_path) {
             Ok(()) => "설정을 저장했습니다".into(),
             Err(e) => format!("설정 저장 실패: {e}"),
         };
+    }
+    fn restart_auto_check(&mut self, cx: &mut Context<Self>) {
+        self.auto_check_generation = self.auto_check_generation.wrapping_add(1);
+        if !self.config.settings.auto_scan {
+            return;
+        }
+        let generation = self.auto_check_generation;
+        let interval = Duration::from_secs(self.config.settings.scan_interval_seconds.max(1));
+        let timer = cx.background_executor().timer(interval);
+        cx.spawn(async move |view, cx| {
+            timer.await;
+            let _ = view.update(cx, |this, cx| {
+                if this.auto_check_generation != generation || !this.config.settings.auto_scan {
+                    return;
+                }
+                if !this.busy {
+                    this.run_auto_check(cx);
+                }
+                this.restart_auto_check(cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    fn run_auto_check(&mut self, cx: &mut Context<Self>) {
+        self.selected_projects = self
+            .config
+            .projects
+            .iter()
+            .enumerate()
+            .filter_map(|(index, project)| project.enabled.then_some(index))
+            .collect();
+        self.selected_project = self.selected_projects.iter().copied().min();
+        if self.selected_projects.is_empty() {
+            self.status = "자동 검사 대기: 활성화된 프로젝트가 없습니다".into();
+            return;
+        }
+        self.scan_selected();
+        if self.dependencies.is_empty() {
+            self.status = "자동 검사 완료: 확인할 의존성이 없습니다".into();
+            return;
+        }
+        self.status = "예약된 최신 버전 + OSV 검사를 시작합니다".into();
+        self.check_network(cx);
+    }
+    fn set_auto_check_interval(&mut self, seconds: u64, cx: &mut Context<Self>) {
+        self.config.settings.auto_scan = true;
+        self.config.settings.scan_interval_seconds = seconds;
+        self.config.settings.scan_interval_minutes = seconds / 60;
+        self.save();
+        self.status = format!(
+            "자동 검사 간격을 {}로 설정했습니다",
+            interval_label(seconds)
+        );
+        self.restart_auto_check(cx);
+    }
+    fn disable_auto_check(&mut self, cx: &mut Context<Self>) {
+        self.config.settings.auto_scan = false;
+        self.save();
+        self.status = "자동 검사를 껐습니다".into();
+        self.restart_auto_check(cx);
     }
     fn add_folder(&mut self, _: &gpui::ClickEvent, _: &mut Window, cx: &mut Context<Self>) {
         let receiver = cx.prompt_for_paths(PathPromptOptions {
@@ -1493,17 +1559,81 @@ impl DepPilotView {
                     ),
             )
     }
-    fn settings(&self) -> gpui::Div {
+    fn settings(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let selected_interval = self.config.settings.scan_interval_seconds;
+        let auto_scan_enabled = self.config.settings.auto_scan;
+        let interval_button = |seconds: u64, label: &'static str| {
+            div()
+                .id(("auto-check-interval", seconds as usize))
+                .px_3()
+                .py_2()
+                .rounded_md()
+                .bg(if auto_scan_enabled && selected_interval == seconds {
+                    rgb(0x1d4ed8)
+                } else {
+                    rgb(0x1e293b)
+                })
+                .hover(|style| style.bg(rgb(0x334155)))
+                .cursor_pointer()
+                .child(label)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.set_auto_check_interval(seconds, cx);
+                    cx.notify();
+                }))
+        };
         div()
             .flex()
             .flex_col()
             .gap_4()
             .child(div().text_2xl().child("Settings"))
-            .child(format!("자동 검사: {}", self.config.settings.auto_scan))
             .child(format!(
-                "검사 간격: {}분",
-                self.config.settings.scan_interval_minutes
+                "최신 버전 + OSV 자동 검사: {}",
+                if self.config.settings.auto_scan {
+                    "켜짐"
+                } else {
+                    "꺼짐"
+                }
             ))
+            .child(format!(
+                "현재 검사 간격: {}",
+                if auto_scan_enabled {
+                    interval_label(selected_interval)
+                } else {
+                    "사용 안 함".into()
+                }
+            ))
+            .child(
+                div()
+                    .flex()
+                    .flex_wrap()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("disable-auto-check")
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(if auto_scan_enabled {
+                                rgb(0x1e293b)
+                            } else {
+                                rgb(0x1d4ed8)
+                            })
+                            .hover(|style| style.bg(rgb(0x334155)))
+                            .cursor_pointer()
+                            .child("X")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.disable_auto_check(cx);
+                                cx.notify();
+                            })),
+                    )
+                    .child(interval_button(600, "10분"))
+                    .child(interval_button(1_200, "20분"))
+                    .child(interval_button(1_800, "30분"))
+                    .child(interval_button(2_400, "40분"))
+                    .child(interval_button(3_000, "50분"))
+                    .child(interval_button(3_600, "60분")),
+            )
+            .child("검사 시 활성화된 모든 등록 프로젝트를 다시 Scan합니다.")
             .child("프로젝트 목록은 등록 시 자동 저장됩니다.")
     }
 }
@@ -1516,7 +1646,7 @@ impl Render for DepPilotView {
             Page::Dependencies => self.dependency_page(cx),
             Page::Security => self.security(),
             Page::Git => self.git(cx),
-            Page::Settings => self.settings(),
+            Page::Settings => self.settings(cx),
         };
         div()
             .size_full()
@@ -1574,6 +1704,13 @@ fn card(label: &str, value: usize) -> gpui::Div {
                 .child(label.to_owned()),
         )
         .child(div().text_2xl().mt_2().child(value.to_string()))
+}
+fn interval_label(seconds: u64) -> String {
+    if seconds < 60 {
+        format!("{seconds}초")
+    } else {
+        format!("{}분", seconds / 60)
+    }
 }
 fn ecosystem(value: Ecosystem) -> &'static str {
     match value {
