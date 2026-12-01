@@ -9,33 +9,33 @@ edition = "2024"
 license = "MIT"
 
 [workspace.lints.rust]
-trivial_casts = "warn"
-trivial_numeric_casts = "warn"
-unused_extern_crates = "warn"
-unused_import_braces = "warn"
-unused_qualifications = "warn"
-unsafe_code = "deny"
+trivial_casts = "warn"              # 불필요한 형변환 인식
+trivial_numeric_casts = "warn"      # 불필요한 숫자 타입 인식
+unused_extern_crates = "warn"       # 사용하지 않는 크레이트 선언 인식
+unused_import_braces = "warn"       # 불필요한 중괄호 인식
+unused_qualifications = "warn"      # 불필요한 전체 경로 인식
+unsafe_code = "deny"                # 검토되지 않은 unsafe 블록·함수·trait 도입 차단
 
 [workspace.lints.cargo]
-unused_dependencies = "deny"
+unused_dependencies = "deny"         # 사용하지 않는 직접 의존성이 추가되는 것을 차단
 
 [workspace.lints.clippy]
 multiple_crate_versions = "allow"
-unused_async = "deny"
-dbg_macro = "deny"
-todo = "deny"
-unimplemented = "deny"
-panic = "deny"
-exit = "deny"
-mem_forget = "deny"
-infinite_loop = "deny"
-cast_lossless = "deny"
-large_stack_arrays = "deny"
-rc_buffer = "deny"
-redundant_clone = "warn"
-needless_pass_by_value = "warn"
-needless_borrow = "warn"
-redundant_allocation = "warn"
+unused_async = "deny"               # await 없는 불필요한 async 함수 방지
+dbg_macro = "deny"                  # 디버그용 dbg! 잔존 방지
+todo = "deny"                       # 미완성 todo! 잔존 방지
+unimplemented = "deny"              # unimplemented! 잔존 방지
+panic = "deny"                      # 운영 코드의 명시적 panic! 호출 금지
+exit = "deny"                       # 정상 종료 처리를 건너뛰는 process::exit 사용 금지
+mem_forget = "deny"                 # 소멸자를 실행하지 않는 의도적 메모리 누수 방지
+infinite_loop = "deny"              # 종료 조건 없는 무한 루프 도입 방지
+cast_lossless = "deny"              # 손실 없는 as 변환 대신 From::from 사용 유도
+large_stack_arrays = "deny"         # 큰 배열을 스택에 직접 할당하는 문제 방지
+rc_buffer = "deny"                  # Arc<Vec<T>>·Rc<String> 대신 슬라이스·str 공유 유도
+redundant_clone = "warn"                # 불필요한 clone() 호출 감지
+needless_pass_by_value = "warn"         # 불필요한 소유권 이전 감지
+needless_borrow = "warn"                # 불필요한 참조 사용 감지
+redundant_allocation = "warn"           # 불필요한 메모리 할당 감지
 
 [workspace.dependencies]
 async-trait = "0.1.92"
