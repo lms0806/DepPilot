@@ -48,3 +48,32 @@ fn reads_workspace_root_and_internal_crates() {
     assert_eq!(crates[1].name, "app-core");
     assert_eq!(crates[1].dependencies[0].name, "thiserror");
 }
+
+#[test]
+fn reads_workspace_dependencies_once_and_skips_inherited_member_entries() {
+    let directory = tempfile::tempdir().unwrap();
+    let member = directory.path().join("core");
+    fs::create_dir(&member).unwrap();
+    fs::create_dir(member.join("src")).unwrap();
+    fs::write(member.join("src/lib.rs"), "").unwrap();
+    fs::write(
+        directory.path().join("Cargo.toml"),
+        "[workspace]\nmembers=['core']\nresolver='2'\n[workspace.dependencies]\nserde='1.0.229'\n",
+    )
+    .unwrap();
+    fs::write(
+        member.join("Cargo.toml"),
+        "[package]\nname='app-core'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nserde.workspace=true\nthiserror='2'\n",
+    )
+    .unwrap();
+
+    let crates = parse_workspace(directory.path()).unwrap();
+    let workspace = crates.iter().find(|item| item.is_workspace).unwrap();
+    let member = crates.iter().find(|item| item.name == "app-core").unwrap();
+
+    assert_eq!(workspace.dependencies.len(), 1);
+    assert_eq!(workspace.dependencies[0].name, "serde");
+    assert_eq!(workspace.dependencies[0].requirement, "1.0.229");
+    assert_eq!(member.dependencies.len(), 1);
+    assert_eq!(member.dependencies[0].name, "thiserror");
+}

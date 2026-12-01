@@ -1365,6 +1365,7 @@ dependencies = [
  "deppilot-integrations",
  "deppilot-storage",
  "gpui",
+ "toml_edit 0.25.21+spec-1.1.0",
  "unicode-segmentation",
 ]
 
@@ -5831,6 +5832,7 @@ dependencies = [
  "indexmap",
  "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 

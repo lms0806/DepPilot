@@ -10,7 +10,7 @@ use gpui::{
 };
 use std::{
     collections::{HashSet, VecDeque},
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
 };
@@ -33,6 +33,7 @@ struct DependencyRow {
     project_name: String,
     crate_name: Option<String>,
     manifest_path: Option<PathBuf>,
+    cargo_workspace: bool,
     dependency: Dependency,
     latest: Option<String>,
 }
@@ -60,6 +61,7 @@ struct SelectedUpdate {
     kind: DependencyKind,
     ecosystem: Ecosystem,
     manifest_path: Option<PathBuf>,
+    cargo_workspace: bool,
 }
 
 pub struct DepPilotView {
@@ -243,7 +245,7 @@ impl DepPilotView {
                         parsed.extend(
                             dependencies
                                 .into_iter()
-                                .map(|dependency| (None, None, dependency)),
+                                .map(|dependency| (None, None, false, dependency)),
                         );
                     }
                     Err(error) => errors.push(format!("{}: package.json: {error}", project.name)),
@@ -256,6 +258,7 @@ impl DepPilotView {
                         for workspace_crate in workspace_crates {
                             let crate_name = workspace_crate.name;
                             let manifest_path = workspace_crate.manifest_path;
+                            let cargo_workspace = workspace_crate.is_workspace;
                             let mut dependencies = workspace_crate.dependencies;
                             if let Err(error) = cargo::apply_lock_versions(
                                 &project.path.join("Cargo.lock"),
@@ -270,6 +273,7 @@ impl DepPilotView {
                                 (
                                     Some(crate_name.clone()),
                                     Some(manifest_path.clone()),
+                                    cargo_workspace,
                                     dependency,
                                 )
                             }));
@@ -280,18 +284,17 @@ impl DepPilotView {
                     }
                 }
             }
-            rows.extend(
-                parsed
-                    .into_iter()
-                    .map(|(crate_name, manifest_path, dependency)| DependencyRow {
-                        project_index: index,
-                        project_name: project.name.clone(),
-                        crate_name,
-                        manifest_path,
-                        dependency,
-                        latest: None,
-                    }),
-            );
+            rows.extend(parsed.into_iter().map(
+                |(crate_name, manifest_path, cargo_workspace, dependency)| DependencyRow {
+                    project_index: index,
+                    project_name: project.name.clone(),
+                    crate_name,
+                    manifest_path,
+                    cargo_workspace,
+                    dependency,
+                    latest: None,
+                },
+            ));
         }
         self.dependencies = rows;
         self.collapsed_dependency_projects = self
@@ -516,6 +519,7 @@ impl DepPilotView {
                     kind: row.dependency.kind,
                     ecosystem: row.dependency.ecosystem,
                     manifest_path: row.manifest_path.clone(),
+                    cargo_workspace: row.cargo_workspace,
                 })
             })
             .collect::<Vec<_>>();
@@ -1575,7 +1579,7 @@ fn severity_label(severity: deppilot_core::vulnerability::Severity) -> &'static 
 
 fn execute_npm_updates(
     manager: &str,
-    project_path: &std::path::Path,
+    project_path: &Path,
     updates: &[SelectedUpdate],
 ) -> Result<(), String> {
     let executable = if cfg!(windows) {
@@ -1614,6 +1618,20 @@ fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
             return Err(format!("{}의 Cargo.toml 경로가 없습니다", update.name));
         };
         let package = format!("{}@{}", update.name, update.version);
+        if update.cargo_workspace {
+            update_workspace_dependency(manifest_path, &update.name, &update.version)?;
+            let mut command = Command::new("cargo");
+            command
+                .arg("update")
+                .arg("-p")
+                .arg(&update.name)
+                .arg("--precise")
+                .arg(&update.version)
+                .arg("--manifest-path")
+                .arg(manifest_path);
+            run_update_command(command, &format!("cargo update -p {}", update.name))?;
+            continue;
+        }
         let mut command = Command::new("cargo");
         command
             .arg("add")
@@ -1638,6 +1656,47 @@ fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
         run_update_command(command, &format!("cargo add {package}"))?;
     }
     Ok(())
+}
+
+fn update_workspace_dependency(
+    manifest_path: &Path,
+    dependency_name: &str,
+    version: &str,
+) -> Result<(), String> {
+    use toml_edit::{DocumentMut, Item, Value};
+
+    let source = std::fs::read_to_string(manifest_path)
+        .map_err(|error| format!("{} 읽기 실패: {error}", manifest_path.display()))?;
+    let mut document = source
+        .parse::<DocumentMut>()
+        .map_err(|error| format!("{} 파싱 실패: {error}", manifest_path.display()))?;
+    let dependency = document
+        .get_mut("workspace")
+        .and_then(Item::as_table_mut)
+        .and_then(|workspace| workspace.get_mut("dependencies"))
+        .and_then(Item::as_table_like_mut)
+        .and_then(|dependencies| dependencies.get_mut(dependency_name))
+        .ok_or_else(|| {
+            format!("[workspace.dependencies]에서 {dependency_name}을 찾지 못했습니다")
+        })?;
+    match dependency {
+        Item::Value(Value::String(_)) => {
+            *dependency = toml_edit::value(version);
+        }
+        Item::Value(Value::InlineTable(table)) => {
+            table.insert("version", Value::from(version));
+        }
+        Item::Table(table) => {
+            table["version"] = toml_edit::value(version);
+        }
+        _ => {
+            return Err(format!(
+                "{dependency_name}의 workspace 의존성 형식을 업데이트할 수 없습니다"
+            ));
+        }
+    }
+    std::fs::write(manifest_path, document.to_string())
+        .map_err(|error| format!("{} 저장 실패: {error}", manifest_path.display()))
 }
 
 fn run_update_command(mut command: Command, description: &str) -> Result<(), String> {

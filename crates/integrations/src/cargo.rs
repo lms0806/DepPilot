@@ -23,6 +23,7 @@ pub enum CargoManifestError {
 pub struct WorkspaceCrate {
     pub name: String,
     pub manifest_path: PathBuf,
+    pub is_workspace: bool,
     pub dependencies: Vec<Dependency>,
 }
 
@@ -46,6 +47,14 @@ struct Manifest {
     dev_dependencies: BTreeMap<String, toml::Value>,
     #[serde(rename = "build-dependencies", default)]
     build_dependencies: BTreeMap<String, toml::Value>,
+    #[serde(default)]
+    workspace: WorkspaceManifest,
+}
+
+#[derive(Deserialize, Default)]
+struct WorkspaceManifest {
+    #[serde(default)]
+    dependencies: BTreeMap<String, toml::Value>,
 }
 fn requirement(v: &toml::Value) -> String {
     v.as_str()
@@ -59,37 +68,72 @@ fn requirement(v: &toml::Value) -> String {
 }
 pub fn parse_manifest(path: &Path) -> Result<Vec<Dependency>, CargoManifestError> {
     let p: Manifest = toml::from_str(&fs::read_to_string(path)?)?;
+    Ok(parse_dependency_sections(p, false))
+}
+
+fn is_workspace_inherited(value: &toml::Value) -> bool {
+    value
+        .get("workspace")
+        .and_then(toml::Value::as_bool)
+        .unwrap_or(false)
+}
+
+fn parse_dependency_sections(p: Manifest, exclude_workspace_inherited: bool) -> Vec<Dependency> {
     let mut out = Vec::new();
-    out.extend(p.dependencies.into_iter().map(|(name, v)| Dependency {
-        name,
-        ecosystem: Ecosystem::Cargo,
-        requirement: requirement(&v),
-        current_version: None,
-        kind: DependencyKind::Direct,
+    out.extend(p.dependencies.into_iter().filter_map(|(name, v)| {
+        if exclude_workspace_inherited && is_workspace_inherited(&v) {
+            return None;
+        }
+        Some(Dependency {
+            name,
+            ecosystem: Ecosystem::Cargo,
+            requirement: requirement(&v),
+            current_version: None,
+            kind: DependencyKind::Direct,
+        })
     }));
-    out.extend(p.dev_dependencies.into_iter().map(|(name, v)| Dependency {
-        name,
-        ecosystem: Ecosystem::Cargo,
-        requirement: requirement(&v),
-        current_version: None,
-        kind: DependencyKind::Development,
+    out.extend(p.dev_dependencies.into_iter().filter_map(|(name, v)| {
+        if exclude_workspace_inherited && is_workspace_inherited(&v) {
+            return None;
+        }
+        Some(Dependency {
+            name,
+            ecosystem: Ecosystem::Cargo,
+            requirement: requirement(&v),
+            current_version: None,
+            kind: DependencyKind::Development,
+        })
     }));
-    out.extend(
-        p.build_dependencies
-            .into_iter()
-            .map(|(name, v)| Dependency {
-                name,
-                ecosystem: Ecosystem::Cargo,
-                requirement: requirement(&v),
-                current_version: None,
-                kind: DependencyKind::Build,
-            }),
-    );
-    Ok(out)
+    out.extend(p.build_dependencies.into_iter().filter_map(|(name, v)| {
+        if exclude_workspace_inherited && is_workspace_inherited(&v) {
+            return None;
+        }
+        Some(Dependency {
+            name,
+            ecosystem: Ecosystem::Cargo,
+            requirement: requirement(&v),
+            current_version: None,
+            kind: DependencyKind::Build,
+        })
+    }));
+    out
 }
 
 pub fn parse_workspace(root: &Path) -> Result<Vec<WorkspaceCrate>, CargoManifestError> {
     let manifest_path = root.join("Cargo.toml");
+    let root_manifest: Manifest = toml::from_str(&fs::read_to_string(&manifest_path)?)?;
+    let workspace_dependencies = root_manifest
+        .workspace
+        .dependencies
+        .into_iter()
+        .map(|(name, value)| Dependency {
+            name,
+            ecosystem: Ecosystem::Cargo,
+            requirement: requirement(&value),
+            current_version: None,
+            kind: DependencyKind::Direct,
+        })
+        .collect::<Vec<_>>();
     let output = Command::new("cargo")
         .args([
             "metadata",
@@ -115,10 +159,12 @@ pub fn parse_workspace(root: &Path) -> Result<Vec<WorkspaceCrate>, CargoManifest
         .into_iter()
         .filter(|package| workspace_members.contains(&package.id))
         .map(|package| {
-            let dependencies = parse_manifest(&package.manifest_path)?;
+            let manifest: Manifest = toml::from_str(&fs::read_to_string(&package.manifest_path)?)?;
+            let dependencies = parse_dependency_sections(manifest, true);
             Ok(WorkspaceCrate {
                 name: package.name,
                 manifest_path: package.manifest_path,
+                is_workspace: false,
                 dependencies,
             })
         })
@@ -131,6 +177,18 @@ pub fn parse_workspace(root: &Path) -> Result<Vec<WorkspaceCrate>, CargoManifest
         workspace_crate
             .dependencies
             .retain(|dependency| !workspace_crate_names.contains(&dependency.name));
+    }
+    let workspace_dependencies = workspace_dependencies
+        .into_iter()
+        .filter(|dependency| !workspace_crate_names.contains(&dependency.name))
+        .collect::<Vec<_>>();
+    if !workspace_dependencies.is_empty() {
+        crates.push(WorkspaceCrate {
+            name: "workspace".into(),
+            manifest_path,
+            is_workspace: true,
+            dependencies: workspace_dependencies,
+        });
     }
     crates.sort_by(|left, right| left.manifest_path.cmp(&right.manifest_path));
     Ok(crates)

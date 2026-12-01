@@ -49,6 +49,7 @@ serde_yaml = "0.9.33"
 tempfile = "3.27.0"
 thiserror = "2.0.21"
 toml = "1.2.3"
+toml_edit = "0.25.21"
 walkdir = "2.5.1"
 unicode-segmentation = "1.13.3"
 
