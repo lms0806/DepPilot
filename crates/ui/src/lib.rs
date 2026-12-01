@@ -638,6 +638,24 @@ impl DepPilotView {
             .iter()
             .filter(|finding| finding.vulnerability.severity == Severity::Critical)
             .count();
+        let guidance = if self.busy {
+            self.status.clone()
+        } else if self.security_checked {
+            format!(
+                "최신 버전 및 보안 검사 완료 · 업데이트 가능 {updates}개 · 취약점 {}개 · 요청 실패 {}건",
+                self.vulnerabilities.len(),
+                self.request_failures.len()
+            )
+        } else if !self.dependencies.is_empty() {
+            format!(
+                "의존성 Scan 완료 · {}개를 찾았습니다. Dependencies에서 최신 버전 + OSV 검사를 실행하세요.",
+                self.dependencies.len()
+            )
+        } else if self.selected_projects.is_empty() {
+            "Projects에서 하나 이상의 프로젝트를 선택하세요.".into()
+        } else {
+            "선택한 프로젝트의 Scan을 실행하세요.".into()
+        };
         div()
             .flex()
             .flex_col()
@@ -654,11 +672,7 @@ impl DepPilotView {
                     .child(card("취약점", self.vulnerabilities.len()))
                     .child(card("Critical 취약점", critical_vulnerabilities)),
             )
-            .child(
-                div()
-                    .text_color(rgb(0x94a3b8))
-                    .child("Projects에서 하나 이상의 프로젝트를 선택한 뒤 Scan을 누르세요."),
-            )
+            .child(div().text_color(rgb(0x94a3b8)).child(guidance))
     }
     fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
         let all_selected = !self.config.projects.is_empty()
