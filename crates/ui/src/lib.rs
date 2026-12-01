@@ -633,6 +633,11 @@ impl DepPilotView {
             .filter(|row| dependency_update_kind(row) != UpdateKind::UpToDate)
             .filter(|row| dependency_update_kind(row) != UpdateKind::Unknown)
             .count();
+        let critical_vulnerabilities = self
+            .vulnerabilities
+            .iter()
+            .filter(|finding| finding.vulnerability.severity == Severity::Critical)
+            .count();
         div()
             .flex()
             .flex_col()
@@ -641,11 +646,13 @@ impl DepPilotView {
             .child(
                 div()
                     .flex()
+                    .flex_wrap()
                     .gap_4()
                     .child(card("등록 프로젝트", self.config.projects.len()))
                     .child(card("의존성", self.dependencies.len()))
                     .child(card("업데이트 가능", updates))
-                    .child(card("취약점", self.vulnerabilities.len())),
+                    .child(card("취약점", self.vulnerabilities.len()))
+                    .child(card("Critical 취약점", critical_vulnerabilities)),
             )
             .child(
                 div()
