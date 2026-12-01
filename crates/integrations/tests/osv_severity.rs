@@ -20,3 +20,13 @@ fn classifies_cvss_v3_vectors() {
         Severity::Low
     );
 }
+
+#[test]
+fn classifies_cvss_boundary_scores_and_unknown_values() {
+    assert_eq!(classify_severity("9.0"), Severity::Critical);
+    assert_eq!(classify_severity("7.0"), Severity::High);
+    assert_eq!(classify_severity("4.0"), Severity::Medium);
+    assert_eq!(classify_severity("0.1"), Severity::Low);
+    assert_eq!(classify_severity("0.0"), Severity::Unknown);
+    assert_eq!(classify_severity("not-a-score"), Severity::Unknown);
+}

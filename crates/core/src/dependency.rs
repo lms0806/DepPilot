@@ -42,6 +42,30 @@ pub enum UpdateKind {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct UpdateSummary {
+    pub total: usize,
+    pub major: usize,
+    pub minor: usize,
+    pub patch: usize,
+    pub pre_release: usize,
+}
+
+pub fn summarize_updates(kinds: impl IntoIterator<Item = UpdateKind>) -> UpdateSummary {
+    let mut summary = UpdateSummary::default();
+    for kind in kinds {
+        match kind {
+            UpdateKind::Major => summary.major += 1,
+            UpdateKind::Minor => summary.minor += 1,
+            UpdateKind::Patch => summary.patch += 1,
+            UpdateKind::PreRelease => summary.pre_release += 1,
+            UpdateKind::UpToDate | UpdateKind::Unknown => continue,
+        }
+        summary.total += 1;
+    }
+    summary
+}
+
 pub fn classify_update(current: &str, latest: &str) -> UpdateKind {
     let (Ok(current), Ok(latest)) = (Version::parse(current), Version::parse(latest)) else {
         return UpdateKind::Unknown;

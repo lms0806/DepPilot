@@ -1,6 +1,6 @@
 use deppilot_core::{
     Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind,
-    Vulnerability, classify_update,
+    Vulnerability, classify_update, summarize_updates,
 };
 use deppilot_integrations::{cargo, npm, osv, registry::HttpRegistry};
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
@@ -702,32 +702,9 @@ impl DepPilotView {
             }))
     }
     fn dashboard(&self) -> gpui::Div {
-        let updates = self
-            .dependencies
-            .iter()
-            .filter(|row| dependency_update_kind(row) != UpdateKind::UpToDate)
-            .filter(|row| dependency_update_kind(row) != UpdateKind::Unknown)
-            .count();
-        let major_updates = self
-            .dependencies
-            .iter()
-            .filter(|row| dependency_update_kind(row) == UpdateKind::Major)
-            .count();
-        let minor_updates = self
-            .dependencies
-            .iter()
-            .filter(|row| dependency_update_kind(row) == UpdateKind::Minor)
-            .count();
-        let patch_updates = self
-            .dependencies
-            .iter()
-            .filter(|row| dependency_update_kind(row) == UpdateKind::Patch)
-            .count();
-        let pre_release_updates = self
-            .dependencies
-            .iter()
-            .filter(|row| dependency_update_kind(row) == UpdateKind::PreRelease)
-            .count();
+        let update_summary =
+            summarize_updates(self.dependencies.iter().map(dependency_update_kind));
+        let updates = update_summary.total;
         let critical_vulnerabilities = self
             .vulnerabilities
             .iter()
@@ -771,10 +748,10 @@ impl DepPilotView {
                     .child(card("의존성", self.dependencies.len()))
                     .child(update_summary_card(
                         updates,
-                        major_updates,
-                        minor_updates,
-                        patch_updates,
-                        pre_release_updates,
+                        update_summary.major,
+                        update_summary.minor,
+                        update_summary.patch,
+                        update_summary.pre_release,
                     ))
                     .child(card("취약점", self.vulnerabilities.len()))
                     .child(card("Critical 취약점", critical_vulnerabilities)),
