@@ -4,7 +4,9 @@ use deppilot_core::{
     Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind,
     Vulnerability, classify_update, summarize_updates,
 };
-use deppilot_integrations::{audit, cargo, npm, osv, registry::HttpRegistry};
+use deppilot_integrations::{
+    audit, cargo, npm, osv, registry::HttpRegistry, validation::ProjectValidationResult,
+};
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
 use gpui::{
     App, Context, Entity, IntoElement, PathPromptOptions, Render, SharedString, Window, div,
@@ -77,6 +79,12 @@ struct SelectedUpdate {
     cargo_workspace: bool,
 }
 
+#[derive(Clone)]
+struct ValidationProgress {
+    project_name: String,
+    command_label: String,
+}
+
 pub struct DepPilotView {
     page: Page,
     config: AppConfig,
@@ -102,6 +110,10 @@ pub struct DepPilotView {
     upgrade_confirmation: bool,
     commit_input: Entity<CommitInput>,
     auto_check_generation: u64,
+    validation_results: Vec<ProjectValidationResult>,
+    collapsed_validation_projects: HashSet<PathBuf>,
+    validation_progress: Option<ValidationProgress>,
+    validation_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
 }
 
 impl DepPilotView {
@@ -136,6 +148,10 @@ impl DepPilotView {
             upgrade_confirmation: false,
             commit_input: cx.new(CommitInput::new),
             auto_check_generation: 0,
+            validation_results: Vec::new(),
+            collapsed_validation_projects: HashSet::new(),
+            validation_progress: None,
+            validation_cancel: None,
         };
         view.restart_auto_check(cx);
         view

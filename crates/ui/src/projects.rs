@@ -87,6 +87,8 @@ impl DepPilotView {
         self.selected_dependencies.clear();
         self.collapsed_dependency_projects.clear();
         self.collapsed_security_projects.clear();
+        self.validation_results.clear();
+        self.collapsed_validation_projects.clear();
         self.upgrade_confirmation = false;
         self.save();
         self.status = format!("프로젝트 {removed_count}개 등록을 삭제했습니다 (폴더는 유지됨)");
@@ -222,6 +224,147 @@ impl DepPilotView {
             )
         };
     }
+    pub(super) fn validate_selected_projects(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let mut indices = self.selected_projects.iter().copied().collect::<Vec<_>>();
+        indices.sort_unstable();
+        let projects = indices
+            .into_iter()
+            .filter_map(|index| self.config.projects.get(index).cloned())
+            .collect::<Vec<_>>();
+        if projects.is_empty() {
+            self.status = "검증할 프로젝트를 먼저 선택하세요".into();
+            return;
+        }
+        self.start_project_validation(projects, cx);
+    }
+    pub(super) fn start_project_validation(
+        &mut self,
+        projects: Vec<RegisteredProject>,
+        cx: &mut Context<Self>,
+    ) {
+        self.busy = true;
+        self.status = format!("선택한 프로젝트 {}개의 검증을 실행 중...", projects.len());
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        self.validation_cancel = Some(Arc::clone(&cancel));
+        self.validation_progress = None;
+        let executor = cx.background_executor().clone();
+        cx.spawn(async move |view, cx| {
+            let mut results = Vec::new();
+            for project in projects {
+                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    break;
+                }
+                let commands =
+                    match deppilot_integrations::validation::detect_commands(&project.path) {
+                        Ok(commands) => commands,
+                        Err(error) => {
+                            results.push(ProjectValidationResult {
+                                project_name: project.name,
+                                project_path: project.path,
+                                commands: Vec::new(),
+                                error: Some(error.to_string()),
+                            });
+                            continue;
+                        }
+                    };
+                if commands.is_empty() {
+                    results.push(ProjectValidationResult {
+                        project_name: project.name,
+                        project_path: project.path,
+                        commands: Vec::new(),
+                        error: Some("실행 가능한 build/test/lint 명령을 찾지 못했습니다".into()),
+                    });
+                    continue;
+                }
+                let mut command_results = Vec::new();
+                let mut project_error = None;
+                for command in commands {
+                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                        break;
+                    }
+                    let progress = ValidationProgress {
+                        project_name: project.name.clone(),
+                        command_label: command.label.clone(),
+                    };
+                    let _ = view.update(cx, |this, cx| {
+                        this.status = format!(
+                            "검증 실행 중: {} · {}",
+                            progress.project_name, progress.command_label
+                        );
+                        this.validation_progress = Some(progress);
+                        cx.notify();
+                    });
+                    let project_path = project.path.clone();
+                    let command_cancel = Arc::clone(&cancel);
+                    let task = executor.spawn(async move {
+                        deppilot_integrations::validation::run_command(
+                            &project_path,
+                            &command,
+                            &command_cancel,
+                        )
+                    });
+                    match task.await {
+                        Ok(result) => {
+                            let was_cancelled = result.cancelled;
+                            command_results.push(result);
+                            if was_cancelled {
+                                break;
+                            }
+                        }
+                        Err(error) => {
+                            project_error = Some(error.to_string());
+                            break;
+                        }
+                    }
+                }
+                results.push(ProjectValidationResult {
+                    project_name: project.name,
+                    project_path: project.path,
+                    commands: command_results,
+                    error: project_error,
+                });
+            }
+            let was_cancelled = cancel.load(std::sync::atomic::Ordering::Relaxed);
+            let _ = view.update(cx, |this, cx| {
+                let succeeded = results.iter().filter(|result| result.succeeded()).count();
+                let total = results.len();
+                this.collapsed_validation_projects = results
+                    .iter()
+                    .map(|result| result.project_path.clone())
+                    .collect();
+                this.validation_results = results;
+                this.busy = false;
+                this.validation_progress = None;
+                this.validation_cancel = None;
+                this.status = if was_cancelled {
+                    "프로젝트 검증을 중단했습니다".into()
+                } else {
+                    format!(
+                        "프로젝트 검증 완료: 성공 {succeeded}개, 실패 {}개",
+                        total - succeeded
+                    )
+                };
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+    pub(super) fn cancel_validation(&mut self) {
+        let Some(cancel) = &self.validation_cancel else {
+            return;
+        };
+        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.status = "현재 검증 프로세스에 중단을 요청했습니다".into();
+    }
+    pub(super) fn toggle_validation_result(&mut self, project_path: &Path) {
+        if !self.collapsed_validation_projects.remove(project_path) {
+            self.collapsed_validation_projects
+                .insert(project_path.to_path_buf());
+        }
+    }
 }
 
 impl DepPilotView {
@@ -268,6 +411,93 @@ impl DepPilotView {
                         cx.notify();
                     })),
             );
+        }
+        let mut validation_results = div().flex().flex_col().gap_3();
+        for (project_index, project) in self.validation_results.iter().enumerate() {
+            let collapsed = self
+                .collapsed_validation_projects
+                .contains(&project.project_path);
+            let toggle_path = project.project_path.clone();
+            let mut command_results = div().flex().flex_col().gap_2();
+            for (command_index, command) in project.commands.iter().enumerate() {
+                command_results = command_results.child(
+                    div()
+                        .id(("validation-command", project_index * 100 + command_index))
+                        .p_3()
+                        .rounded_md()
+                        .bg(if command.success {
+                            rgb(0x12352b)
+                        } else {
+                            rgb(0x4c1d1d)
+                        })
+                        .child(format!(
+                            "{} {}",
+                            if command.cancelled {
+                                "■"
+                            } else if command.success {
+                                "✓"
+                            } else {
+                                "✕"
+                            },
+                            command.label
+                        ))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0x94a3b8))
+                                .child(command.command.clone()),
+                        )
+                        .when(!command.output.is_empty(), |content| {
+                            content.child(div().mt_2().text_sm().child(command.output.clone()))
+                        }),
+                );
+            }
+            if let Some(error) = &project.error {
+                command_results = command_results.child(
+                    div()
+                        .p_3()
+                        .rounded_md()
+                        .bg(rgb(0x4c1d1d))
+                        .child(error.clone()),
+                );
+            }
+            let mut project_result = div().flex().flex_col().gap_2().child(
+                div()
+                    .id(("validation-project", project_index))
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x1e293b))
+                    .cursor_pointer()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(format!(
+                        "{} {} · {}",
+                        if collapsed { "▶" } else { "▼" },
+                        project.project_name,
+                        if project.succeeded() {
+                            "성공"
+                        } else {
+                            "실패"
+                        }
+                    ))
+                    .child(format!("명령 {}개", project.commands.len()))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.toggle_validation_result(&toggle_path);
+                        cx.notify();
+                    })),
+            );
+            if !collapsed {
+                project_result = project_result
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x94a3b8))
+                            .child(project.project_path.display().to_string()),
+                    )
+                    .child(command_results);
+            }
+            validation_results = validation_results.child(project_result);
         }
         div()
             .flex()
@@ -318,10 +548,65 @@ impl DepPilotView {
             )
             .child(list)
             .child(
-                Self::button("선택 프로젝트 Scan").on_click(cx.listener(|this, _, _, cx| {
-                    this.scan_selected();
-                    cx.notify();
-                })),
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(Self::button("선택 프로젝트 Scan").on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.scan_selected();
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        Self::button(if self.validation_cancel.is_some() {
+                            "검증 실행 중..."
+                        } else if self.busy {
+                            "작업 진행중..."
+                        } else {
+                            "선택 프로젝트 검증"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.validate_selected_projects(cx);
+                            cx.notify();
+                        })),
+                    ),
             )
+            .when(
+                self.validation_progress.is_some() || !self.validation_results.is_empty(),
+                |content| content.child(div().text_2xl().child("검증 결과")),
+            )
+            .when_some(self.validation_progress.clone(), |content, progress| {
+                content.child(
+                    div()
+                        .p_3()
+                        .rounded_md()
+                        .bg(rgb(0x1e3a5f))
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(format!(
+                            "검증 실행 중: {} · {}",
+                            progress.project_name, progress.command_label
+                        ))
+                        .child(
+                            div()
+                                .id("cancel-validation")
+                                .px_3()
+                                .py_2()
+                                .rounded_md()
+                                .bg(rgb(0xb91c1c))
+                                .hover(|style| style.bg(rgb(0x991b1b)))
+                                .cursor_pointer()
+                                .child("검증 중단")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.cancel_validation();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+            })
+            .when(!self.validation_results.is_empty(), |content| {
+                content.child(validation_results)
+            })
     }
 }

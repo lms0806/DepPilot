@@ -248,7 +248,8 @@ impl DepPilotView {
             self.upgrade_confirmation = false;
             return;
         }
-        let project_path = self.config.projects[project_index].path.clone();
+        let project = self.config.projects[project_index].clone();
+        let project_path = project.path.clone();
         match deppilot_core::git::status(&project_path) {
             Ok(status) if !status.is_clean() => {
                 self.status =
@@ -303,21 +304,22 @@ impl DepPilotView {
         self.upgrade_confirmation = false;
         self.status = "선택한 npm/Cargo 라이브러리를 업데이트 중...".into();
         let manager = manager.map(str::to_owned);
+        let validation_project = project;
         let task = cx.background_executor().spawn(async move {
             if let Some(manager) = manager {
                 execute_npm_updates(&manager, &project_path, &selected)?;
             }
             execute_cargo_updates(&selected)?;
-            Ok::<(), String>(())
+            Ok::<RegisteredProject, String>(validation_project)
         });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
                 match result {
-                    Ok(()) => {
+                    Ok(project) => {
                         this.scan_selected();
-                        this.status = "선택한 라이브러리 업데이트를 완료했습니다".into();
+                        this.start_project_validation(vec![project], cx);
                     }
                     Err(error) => this.status = format!("업데이트 실패: {error}"),
                 }
