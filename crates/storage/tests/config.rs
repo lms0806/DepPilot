@@ -16,6 +16,7 @@ fn defaults_auto_check_interval_to_ten_minutes() {
     .unwrap();
 
     assert_eq!(config.settings.scan_interval_seconds, 600);
+    assert_eq!(config.settings.last_scan_unix_seconds, None);
 }
 
 #[test]

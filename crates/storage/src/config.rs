@@ -16,6 +16,8 @@ pub struct Settings {
     pub scan_interval_minutes: u64,
     #[serde(default = "default_scan_interval_seconds")]
     pub scan_interval_seconds: u64,
+    #[serde(default)]
+    pub last_scan_unix_seconds: Option<u64>,
     pub check_vulnerabilities: bool,
     pub check_updates: bool,
 }
@@ -28,6 +30,7 @@ impl Default for Settings {
             auto_scan: true,
             scan_interval_minutes: 10,
             scan_interval_seconds: default_scan_interval_seconds(),
+            last_scan_unix_seconds: None,
             check_vulnerabilities: true,
             check_updates: true,
         }

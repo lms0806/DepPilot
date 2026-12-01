@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 mod commit_input;
@@ -508,11 +508,20 @@ impl DepPilotView {
                 this.request_failures = failures;
                 this.security_checked = true;
                 this.busy = false;
+                this.config.settings.last_scan_unix_seconds = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+                    .map(|duration| duration.as_secs());
+                let save_error = this.config.save(&this.config_path).err();
                 this.status = format!(
                     "확인 완료: 취약점 {}개, 요청 실패 {}건",
                     this.vulnerabilities.len(),
                     this.request_failures.len()
                 );
+                if let Some(error) = save_error {
+                    this.status
+                        .push_str(&format!(" · 마지막 검사 시각 저장 실패: {error}"));
+                }
                 cx.notify();
             });
         })
@@ -722,6 +731,12 @@ impl DepPilotView {
         } else {
             "선택한 프로젝트의 Scan을 실행하세요.".into()
         };
+        let last_scan = self
+            .config
+            .settings
+            .last_scan_unix_seconds
+            .map(format_unix_timestamp)
+            .unwrap_or_else(|| "아직 검사하지 않음".into());
         div()
             .flex()
             .flex_col()
@@ -739,6 +754,11 @@ impl DepPilotView {
                     .child(card("Critical 취약점", critical_vulnerabilities)),
             )
             .child(div().text_color(rgb(0x94a3b8)).child(guidance))
+            .child(
+                div()
+                    .text_color(rgb(0x94a3b8))
+                    .child(format!("마지막 검사 시각: {last_scan}")),
+            )
     }
     fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
         let all_selected = !self.config.projects.is_empty()
@@ -1711,6 +1731,36 @@ fn interval_label(seconds: u64) -> String {
     } else {
         format!("{}분", seconds / 60)
     }
+}
+#[allow(clippy::arithmetic_side_effects)]
+fn format_unix_timestamp(seconds: u64) -> String {
+    let Ok(seconds) = i64::try_from(seconds) else {
+        return "알 수 없음".into();
+    };
+    let days = seconds.div_euclid(86_400);
+    let seconds_of_day = seconds.rem_euclid(86_400);
+    let hour = seconds_of_day / 3_600;
+    let minute = seconds_of_day % 3_600 / 60;
+    let second = seconds_of_day % 60;
+
+    let shifted_days = days + 719_468;
+    let era = if shifted_days >= 0 {
+        shifted_days
+    } else {
+        shifted_days - 146_096
+    } / 146_097;
+    let day_of_era = shifted_days - era * 146_097;
+    let year_of_era =
+        (day_of_era - day_of_era / 1_460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let mut year = year_of_era + era * 400;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_position = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_position + 2) / 5 + 1;
+    let month = month_position + if month_position < 10 { 3 } else { -9 };
+    if month <= 2 {
+        year += 1;
+    }
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02} UTC")
 }
 fn ecosystem(value: Ecosystem) -> &'static str {
     match value {
