@@ -1,3 +1,5 @@
+#![cfg_attr(test, allow(dead_code_pub_in_binary))]
+
 use deppilot_core::{
     Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind,
     Vulnerability, classify_update, summarize_updates,
