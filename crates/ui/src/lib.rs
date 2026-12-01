@@ -708,6 +708,26 @@ impl DepPilotView {
             .filter(|row| dependency_update_kind(row) != UpdateKind::UpToDate)
             .filter(|row| dependency_update_kind(row) != UpdateKind::Unknown)
             .count();
+        let major_updates = self
+            .dependencies
+            .iter()
+            .filter(|row| dependency_update_kind(row) == UpdateKind::Major)
+            .count();
+        let minor_updates = self
+            .dependencies
+            .iter()
+            .filter(|row| dependency_update_kind(row) == UpdateKind::Minor)
+            .count();
+        let patch_updates = self
+            .dependencies
+            .iter()
+            .filter(|row| dependency_update_kind(row) == UpdateKind::Patch)
+            .count();
+        let pre_release_updates = self
+            .dependencies
+            .iter()
+            .filter(|row| dependency_update_kind(row) == UpdateKind::PreRelease)
+            .count();
         let critical_vulnerabilities = self
             .vulnerabilities
             .iter()
@@ -749,7 +769,13 @@ impl DepPilotView {
                     .gap_4()
                     .child(card("등록 프로젝트", self.config.projects.len()))
                     .child(card("의존성", self.dependencies.len()))
-                    .child(card("업데이트 가능", updates))
+                    .child(update_summary_card(
+                        updates,
+                        major_updates,
+                        minor_updates,
+                        patch_updates,
+                        pre_release_updates,
+                    ))
                     .child(card("취약점", self.vulnerabilities.len()))
                     .child(card("Critical 취약점", critical_vulnerabilities)),
             )
@@ -1724,6 +1750,39 @@ fn card(label: &str, value: usize) -> gpui::Div {
                 .child(label.to_owned()),
         )
         .child(div().text_2xl().mt_2().child(value.to_string()))
+}
+fn update_summary_card(
+    total: usize,
+    major: usize,
+    minor: usize,
+    patch: usize,
+    pre_release: usize,
+) -> gpui::Div {
+    div()
+        .w(px(280.))
+        .p_4()
+        .rounded_lg()
+        .bg(rgb(0x1e293b))
+        .child(
+            div()
+                .text_sm()
+                .text_color(rgb(0x94a3b8))
+                .child("업데이트 가능"),
+        )
+        .child(div().text_2xl().mt_2().child(total.to_string()))
+        .child(
+            div()
+                .mt_2()
+                .flex()
+                .flex_wrap()
+                .gap_1()
+                .child(update_count_badge("MAJOR", major, rgb(0xef4444)))
+                .child(update_count_badge("MINOR", minor, rgb(0xf59e0b)))
+                .child(update_count_badge("PATCH", patch, rgb(0x22c55e)))
+                .when(pre_release > 0, |summary| {
+                    summary.child(update_count_badge("PRE", pre_release, rgb(0xa78bfa)))
+                }),
+        )
 }
 fn interval_label(seconds: u64) -> String {
     if seconds < 60 {
