@@ -1,11 +1,10 @@
-use deppilot_core::{Dependency, DependencyKind, Ecosystem};
+use deppilot_core::{Dependency, DependencyKind, Ecosystem, process::hidden_command};
 use semver::{Version, VersionReq};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    process::Command,
 };
 use thiserror::Error;
 #[derive(Debug, Error)]
@@ -135,7 +134,7 @@ pub fn parse_workspace(root: &Path) -> Result<Vec<WorkspaceCrate>, CargoManifest
             kind: DependencyKind::Direct,
         })
         .collect::<Vec<_>>();
-    let output = Command::new("cargo")
+    let output = hidden_command("cargo")
         .args([
             "metadata",
             "--no-deps",

@@ -2,6 +2,7 @@
 
 pub mod dependency;
 pub mod git;
+pub mod process;
 pub mod project;
 pub mod vulnerability;
 pub use dependency::{

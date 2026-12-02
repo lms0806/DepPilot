@@ -2,9 +2,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs,
     path::{Component, Path, PathBuf},
-    process::Command,
 };
 use thiserror::Error;
+
+use crate::process::hidden_command;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GitStatus {
     pub branch: String,
@@ -28,7 +29,7 @@ pub enum GitError {
     Failed(String),
 }
 pub fn repository_root(repo: &Path) -> Result<PathBuf, GitError> {
-    let output = Command::new("git")
+    let output = hidden_command("git")
         .args(["rev-parse", "--show-toplevel"])
         .current_dir(repo)
         .output()?;
@@ -47,7 +48,7 @@ pub fn repository_root(repo: &Path) -> Result<PathBuf, GitError> {
 }
 pub fn status(repo: &Path) -> Result<GitStatus, GitError> {
     let root = repository_root(repo)?;
-    let output = Command::new("git")
+    let output = hidden_command("git")
         .args(["status", "--porcelain=v1", "--branch"])
         .current_dir(root)
         .output()?;
@@ -95,7 +96,7 @@ pub fn paths_have_changes(repo: &Path, paths: &[PathBuf]) -> Result<bool, GitErr
                 .ok_or_else(|| GitError::Failed("UTF-8이 아닌 파일 경로입니다".into()))?,
         )?);
     }
-    let output = Command::new("git")
+    let output = hidden_command("git")
         .args(["status", "--porcelain=v1", "--untracked-files=all", "--"])
         .args(&relative_paths)
         .current_dir(root)
@@ -110,7 +111,7 @@ pub fn paths_have_changes(repo: &Path, paths: &[PathBuf]) -> Result<bool, GitErr
 
 pub fn diff(repo: &Path, staged: bool) -> Result<String, GitError> {
     let root = repository_root(repo)?;
-    let mut command = Command::new("git");
+    let mut command = hidden_command("git");
     command.args(["diff", "--no-ext-diff", "--no-color"]);
     if staged {
         command.arg("--cached");
@@ -126,7 +127,7 @@ pub fn diff(repo: &Path, staged: bool) -> Result<String, GitError> {
 
 pub fn changed_files(repo: &Path, staged: bool) -> Result<Vec<ChangedFile>, GitError> {
     let root = repository_root(repo)?;
-    let output = Command::new("git")
+    let output = hidden_command("git")
         .args(["status", "--porcelain=v1", "--untracked-files=all"])
         .current_dir(root)
         .output()?;
@@ -171,7 +172,7 @@ pub fn changed_files(repo: &Path, staged: bool) -> Result<Vec<ChangedFile>, GitE
 pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<String, GitError> {
     let root = repository_root(repo)?;
     let relative = validate_relative_path(path)?;
-    let mut command = Command::new("git");
+    let mut command = hidden_command("git");
     command.args(["diff", "--no-ext-diff", "--no-color"]);
     if staged {
         command.arg("--cached");
@@ -215,7 +216,7 @@ pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<String, GitErr
 pub fn stage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     let root = repository_root(repo)?;
     let relative = validate_relative_path(path)?;
-    let output = Command::new("git")
+    let output = hidden_command("git")
         .args(["add", "--"])
         .arg(relative)
         .current_dir(root)
@@ -226,7 +227,7 @@ pub fn stage_file(repo: &Path, path: &str) -> Result<(), GitError> {
 pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     let root = repository_root(repo)?;
     let relative = validate_relative_path(path)?;
-    let restore = Command::new("git")
+    let restore = hidden_command("git")
         .args(["restore", "--staged", "--"])
         .arg(relative)
         .current_dir(&root)
@@ -234,7 +235,7 @@ pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     if restore.status.success() {
         return Ok(());
     }
-    let reset = Command::new("git")
+    let reset = hidden_command("git")
         .args(["reset", "--"])
         .arg(relative)
         .current_dir(root)
@@ -251,7 +252,7 @@ pub fn commit(repo: &Path, message: &str) -> Result<String, GitError> {
         return Err(GitError::Failed("Staged 파일이 없습니다".into()));
     }
     let root = repository_root(repo)?;
-    let output = Command::new("git")
+    let output = hidden_command("git")
         .args(["commit", "-m"])
         .arg(message)
         .current_dir(root)

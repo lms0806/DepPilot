@@ -2,7 +2,7 @@
 
 use deppilot_core::{
     Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind,
-    Vulnerability, classify_update, summarize_updates,
+    Vulnerability, classify_update, process::hidden_command, summarize_updates,
 };
 use deppilot_integrations::{
     audit, cargo, npm, osv, registry::HttpRegistry, validation::ProjectValidationResult,
@@ -15,7 +15,6 @@ use gpui::{
 use std::{
     collections::{HashSet, VecDeque},
     path::{Path, PathBuf},
-    process::Command,
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };

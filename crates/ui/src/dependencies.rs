@@ -1,4 +1,5 @@
 use super::*;
+use std::process::Command;
 
 impl DepPilotView {
     pub(super) fn check_network(&mut self, cx: &mut Context<Self>) {
@@ -637,7 +638,7 @@ pub(super) fn execute_npm_updates(
         if packages.is_empty() {
             continue;
         }
-        let mut command = Command::new(&executable);
+        let mut command = hidden_command(&executable);
         command.current_dir(project_path);
         command.arg(if manager == "pnpm" { "add" } else { "install" });
         if development {
@@ -660,7 +661,7 @@ pub(super) fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), St
         let package = format!("{}@{}", update.name, update.version);
         if update.cargo_workspace {
             update_workspace_dependency(manifest_path, &update.name, &update.version)?;
-            let mut command = Command::new("cargo");
+            let mut command = hidden_command("cargo");
             command
                 .arg("update")
                 .arg("-p")
@@ -672,7 +673,7 @@ pub(super) fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), St
             run_update_command(command, &format!("cargo update -p {}", update.name))?;
             continue;
         }
-        let mut command = Command::new("cargo");
+        let mut command = hidden_command("cargo");
         command
             .arg("add")
             .arg(&package)

@@ -1,4 +1,4 @@
-use deppilot_core::{Severity, Vulnerability};
+use deppilot_core::{Severity, Vulnerability, process::hidden_command};
 use serde_json::Value;
 use std::{path::Path, process::Command};
 use thiserror::Error;
@@ -40,13 +40,13 @@ pub fn npm(project_path: &Path, manager: &str) -> Result<Vec<AuditFinding>, Audi
     } else {
         manager.to_owned()
     };
-    let mut command = Command::new(executable);
+    let mut command = hidden_command(executable);
     command.current_dir(project_path).args(["audit", "--json"]);
     parse_npm(&command_json(command)?)
 }
 
 pub fn cargo(project_path: &Path) -> Result<Vec<AuditFinding>, AuditError> {
-    let mut command = Command::new("cargo");
+    let mut command = hidden_command("cargo");
     command.current_dir(project_path).args(["audit", "--json"]);
     parse_cargo(&command_json(command)?)
 }

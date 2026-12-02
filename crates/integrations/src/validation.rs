@@ -1,10 +1,11 @@
+use deppilot_core::process::hidden_command;
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs,
     io::Read,
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Stdio,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -138,7 +139,7 @@ fn read_output<T: Read + Send + 'static>(mut reader: T) -> std::thread::JoinHand
 
 fn terminate_process_tree(child: &mut std::process::Child) {
     if cfg!(windows) {
-        let _ = Command::new("taskkill")
+        let _ = hidden_command("taskkill")
             .args(["/PID", &child.id().to_string(), "/T", "/F"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -153,7 +154,7 @@ pub fn run_command(
     spec: &ValidationCommand,
     cancel: &Arc<AtomicBool>,
 ) -> Result<ValidationResult, ValidationError> {
-    let mut child = Command::new(&spec.program)
+    let mut child = hidden_command(&spec.program)
         .args(&spec.args)
         .current_dir(project_path)
         .stdout(Stdio::piped())
