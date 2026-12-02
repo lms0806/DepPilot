@@ -18,7 +18,7 @@ impl DepPilotView {
                 let _ = view.update(cx, |this, cx| {
                     let mut added = 0;
                     for path in paths {
-                        added += this.register_path(path);
+                        added += this.register_path(&path);
                     }
                     this.save();
                     this.status = format!("프로젝트 {added}개를 등록했습니다");
@@ -28,10 +28,14 @@ impl DepPilotView {
         })
         .detach();
     }
-    pub(super) fn register_path(&mut self, root: PathBuf) -> usize {
-        let detected = ProjectScanner::new(ScanOptions::default()).scan(&root);
+    pub(super) fn register_path(&mut self, root: &Path) -> usize {
+        let detected = ProjectScanner::new(ScanOptions::default()).scan(root);
+        let detected_from = root
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned);
         let paths: Vec<_> = if detected.is_empty() {
-            vec![root]
+            vec![root.to_path_buf()]
         } else {
             detected.into_iter().map(|p| p.path).collect()
         };
@@ -47,6 +51,7 @@ impl DepPilotView {
                 .to_owned();
             self.config.projects.push(RegisteredProject {
                 name,
+                detected_from: (path != root).then(|| detected_from.clone()).flatten(),
                 path,
                 enabled: true,
             });
@@ -375,6 +380,10 @@ impl DepPilotView {
         let mut list = div().flex().flex_col().gap_2();
         for (index, project) in self.config.projects.iter().enumerate() {
             let selected = self.selected_projects.contains(&index);
+            let project_label = project.detected_from.as_ref().map_or_else(
+                || project.name.clone(),
+                |source| format!("{source}/{}", project.name),
+            );
             let bg = if selected {
                 rgb(0x1e3a5f)
             } else {
@@ -390,7 +399,7 @@ impl DepPilotView {
                     .child(format!(
                         "{} {}",
                         if selected { "☑" } else { "☐" },
-                        project.name
+                        project_label
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.selected_projects.remove(&index) {

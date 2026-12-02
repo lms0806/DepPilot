@@ -119,10 +119,25 @@ pub struct DepPilotView {
 impl DepPilotView {
     fn new(cx: &mut Context<Self>) -> Self {
         let config_path = default_config_path().unwrap_or_else(|_| PathBuf::from("config.json"));
-        let (config, status) = match AppConfig::load(&config_path) {
+        let (mut config, status) = match AppConfig::load(&config_path) {
             Ok(c) => (c, "준비됨".into()),
             Err(e) => (AppConfig::default(), format!("설정 로드 실패: {e}")),
         };
+        for project in &mut config.projects {
+            if project.detected_from.is_some() {
+                continue;
+            }
+            let Ok(repository_root) = deppilot_core::git::repository_root(&project.path) else {
+                continue;
+            };
+            if repository_root == project.path {
+                continue;
+            }
+            project.detected_from = repository_root
+                .file_name()
+                .and_then(|name| name.to_str())
+                .map(str::to_owned);
+        }
         let mut view = Self {
             page: Page::Dashboard,
             config,

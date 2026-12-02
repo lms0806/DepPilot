@@ -62,3 +62,19 @@ fn persists_auto_check_and_last_scan_settings() {
     assert_eq!(loaded.settings.scan_interval_seconds, 1_800);
     assert_eq!(loaded.settings.last_scan_unix_seconds, Some(1_796_086_800));
 }
+
+#[test]
+fn loads_projects_saved_before_detection_source_was_added() {
+    let config: AppConfig = serde_json::from_str(
+        r#"{
+            "projects": [{
+                "name": "backend",
+                "path": "C:/projects/backend",
+                "enabled": true
+            }]
+        }"#,
+    )
+    .unwrap();
+
+    assert_eq!(config.projects[0].detected_from, None);
+}

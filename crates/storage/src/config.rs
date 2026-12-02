@@ -9,6 +9,8 @@ pub struct RegisteredProject {
     pub name: String,
     pub path: PathBuf,
     pub enabled: bool,
+    #[serde(default)]
+    pub detected_from: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
