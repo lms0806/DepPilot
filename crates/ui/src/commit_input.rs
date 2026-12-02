@@ -517,10 +517,9 @@ impl Element for InputElement {
         if let Some(q) = state.selection.take() {
             window.paint_quad(q);
         }
-        state
+        let _paint_result = state
             .line
-            .paint(bounds.origin, window.line_height(), window, cx)
-            .unwrap();
+            .paint(bounds.origin, window.line_height(), window, cx);
         if focus.is_focused(window)
             && let Some(q) = state.cursor.take()
         {
