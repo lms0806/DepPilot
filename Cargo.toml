@@ -8,6 +8,22 @@ version = "0.1.0"
 edition = "2024"
 license = "MIT"
 
+[workspace.dependencies]
+async-trait = "0.1.92"
+directories = "6.0.0"
+gpui = "0.2.2"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
+semver = { version = "1.0.28", features = ["serde"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+serde_yaml = "0.9.33"
+tempfile = "3.27.0"
+thiserror = "2.0.21"
+toml = "1.2.3"
+toml_edit = "0.25.21"
+walkdir = "2.5.1"
+unicode-segmentation = "1.13.3"
+
 [workspace.lints.rust]
 trivial_casts = "warn"              # 불필요한 형변환 인식
 trivial_numeric_casts = "warn"      # 불필요한 숫자 타입 인식
@@ -44,20 +60,3 @@ redundant_clone = "warn"                # 불필요한 clone() 호출 감지
 needless_pass_by_value = "warn"         # 불필요한 소유권 이전 감지
 needless_borrow = "warn"                # 불필요한 참조 사용 감지
 redundant_allocation = "warn"           # 불필요한 메모리 할당 감지
-
-[workspace.dependencies]
-async-trait = "0.1.92"
-directories = "6.0.0"
-gpui = "0.2.2"
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
-semver = { version = "1.0.28", features = ["serde"] }
-serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
-serde_yaml = "0.9.33"
-tempfile = "3.27.0"
-thiserror = "2.0.21"
-toml = "1.2.3"
-toml_edit = "0.25.21"
-walkdir = "2.5.1"
-unicode-segmentation = "1.13.3"
-
