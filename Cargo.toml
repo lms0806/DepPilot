@@ -25,19 +25,19 @@ walkdir = "2.5.1"
 unicode-segmentation = "1.13.3"
 
 [workspace.lints.rust]
-trivial_casts = "warn"              # 불필요한 형변환 인식
-trivial_numeric_casts = "warn"      # 불필요한 숫자 타입 인식
-unused_extern_crates = "warn"       # 사용하지 않는 크레이트 선언 인식
-unused_import_braces = "warn"       # 불필요한 중괄호 인식
-unused_qualifications = "warn"      # 불필요한 전체 경로 인식
+trivial_casts = "deny"              # 불필요한 형변환 인식
+trivial_numeric_casts = "deny"      # 불필요한 숫자 타입 인식
+unused_extern_crates = "deny"       # 사용하지 않는 크레이트 선언 인식
+unused_import_braces = "deny"       # 불필요한 중괄호 인식
+unused_qualifications = "deny"      # 불필요한 전체 경로 인식
 dead_code = "warn"                  # 사용하지 않는 함수/struct/enum 탐지
 dead_code_pub_in_binary = "warn"    # 바이너리 크레이트 내부의 불필요한 pub 탐지
-unused_variables = "warn"           # 사용하지 않는 변수 탐지
-unused_mut = "warn"                 # 불필요한 mut 탐지
-unused_assignments = "warn"         # 불필요한 값 주입 탐지
-unused_parens = "warn"              # 불필요한 괄호 탐지
+unused_variables = "deny"           # 사용하지 않는 변수 탐지
+unused_mut = "deny"                 # 불필요한 mut 탐지
+unused_assignments = "deny"         # 불필요한 값 주입 탐지
+unused_parens = "deny"              # 불필요한 괄호 탐지
 unused_macros = "warn"              # 사용 안하는 macro 탐지
-unused_must_use = "warn"            # 불필요한 Result, Option 등의 반환값 무시 탐지
+unused_must_use = "deny"            # 불필요한 Result, Option 등의 반환값 무시 탐지
 unsafe_code = "deny"                # 검토되지 않은 unsafe 블록·함수·trait 도입 차단
 
 [workspace.lints.cargo]
