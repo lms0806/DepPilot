@@ -1,4 +1,4 @@
-use std::ops::Range;
+use std::{ops::Range, panic::Location};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
@@ -388,7 +388,7 @@ impl Element for InputElement {
     fn id(&self) -> Option<ElementId> {
         None
     }
-    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+    fn source_location(&self) -> Option<&'static Location<'static>> {
         None
     }
     fn request_layout(

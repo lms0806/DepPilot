@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::Error as IoError,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
@@ -48,7 +49,7 @@ pub struct AppConfig {
 #[derive(Debug, Error)]
 pub enum ConfigError {
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error("OS 설정 디렉터리를 찾을 수 없습니다")]

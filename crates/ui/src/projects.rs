@@ -311,29 +311,28 @@ impl DepPilotView {
     ) {
         self.busy = true;
         self.status = format!("선택한 프로젝트 {}개의 검증을 실행 중...", projects.len());
-        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let cancel = Arc::new(AtomicBool::new(false));
         self.validation_cancel = Some(Arc::clone(&cancel));
         self.validation_progress = None;
         let executor = cx.background_executor().clone();
         cx.spawn(async move |view, cx| {
             let mut results = Vec::new();
             for project in projects {
-                if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let commands =
-                    match deppilot_integrations::validation::detect_commands(&project.path) {
-                        Ok(commands) => commands,
-                        Err(error) => {
-                            results.push(ProjectValidationResult {
-                                project_name: project.name,
-                                project_path: project.path,
-                                commands: Vec::new(),
-                                error: Some(error.to_string()),
-                            });
-                            continue;
-                        }
-                    };
+                let commands = match validation::detect_commands(&project.path) {
+                    Ok(commands) => commands,
+                    Err(error) => {
+                        results.push(ProjectValidationResult {
+                            project_name: project.name,
+                            project_path: project.path,
+                            commands: Vec::new(),
+                            error: Some(error.to_string()),
+                        });
+                        continue;
+                    }
+                };
                 if commands.is_empty() {
                     results.push(ProjectValidationResult {
                         project_name: project.name,
@@ -346,7 +345,7 @@ impl DepPilotView {
                 let mut command_results = Vec::new();
                 let mut project_error = None;
                 for command in commands {
-                    if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+                    if cancel.load(Ordering::Relaxed) {
                         break;
                     }
                     let progress = ValidationProgress {
@@ -364,11 +363,7 @@ impl DepPilotView {
                     let project_path = project.path.clone();
                     let command_cancel = Arc::clone(&cancel);
                     let task = executor.spawn(async move {
-                        deppilot_integrations::validation::run_command(
-                            &project_path,
-                            &command,
-                            &command_cancel,
-                        )
+                        validation::run_command(&project_path, &command, &command_cancel)
                     });
                     match task.await {
                         Ok(result) => {
@@ -391,7 +386,7 @@ impl DepPilotView {
                     error: project_error,
                 });
             }
-            let was_cancelled = cancel.load(std::sync::atomic::Ordering::Relaxed);
+            let was_cancelled = cancel.load(Ordering::Relaxed);
             let _ = view.update(cx, |this, cx| {
                 let succeeded = results.iter().filter(|result| result.succeeded()).count();
                 let total = results.len();
@@ -420,7 +415,7 @@ impl DepPilotView {
         let Some(cancel) = &self.validation_cancel else {
             return;
         };
-        cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        cancel.store(true, Ordering::Relaxed);
         self.status = "현재 검증 프로세스에 중단을 요청했습니다".into();
     }
     pub(super) fn toggle_validation_result(&mut self, project_path: &Path) {

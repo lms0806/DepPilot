@@ -1,6 +1,6 @@
 use deppilot_core::{Severity, Vulnerability, process::hidden_command};
 use serde_json::Value;
-use std::{path::Path, process::Command};
+use std::{io::Error as IoError, path::Path, process::Command};
 use thiserror::Error;
 
 use crate::osv::classify_severity;
@@ -14,7 +14,7 @@ pub struct AuditFinding {
 #[derive(Debug, Error)]
 pub enum AuditError {
     #[error("명령 실행 실패: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
     #[error("audit 결과 파싱 실패: {0}")]
     Json(#[from] serde_json::Error),
     #[error("audit 명령 실패: {0}")]

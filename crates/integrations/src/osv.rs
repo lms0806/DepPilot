@@ -1,24 +1,25 @@
 use deppilot_core::{Dependency, Severity, Vulnerability};
+use reqwest::{Client, Error as ReqwestError, blocking::Client as BlockingClient};
 use serde::{Deserialize, Serialize};
-use std::sync::OnceLock;
+use std::{iter::once, sync::OnceLock};
 use thiserror::Error;
 
-fn blocking_client() -> &'static reqwest::blocking::Client {
-    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-    CLIENT.get_or_init(reqwest::blocking::Client::new)
+fn blocking_client() -> &'static BlockingClient {
+    static CLIENT: OnceLock<BlockingClient> = OnceLock::new();
+    CLIENT.get_or_init(BlockingClient::new)
 }
 #[derive(Debug, Error)]
 pub enum OsvError {
     #[error(transparent)]
-    Http(#[from] reqwest::Error),
+    Http(#[from] ReqwestError),
 }
 pub struct OsvClient {
-    client: reqwest::Client,
+    client: Client,
 }
 impl Default for OsvClient {
     fn default() -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: Client::new(),
         }
     }
 }
@@ -179,7 +180,7 @@ fn vulnerability_severity(vulnerability: &OsvVuln) -> Severity {
         .severity
         .iter()
         .map(|item| classify_severity(&item.score))
-        .chain(std::iter::once(database_severity))
+        .chain(once(database_severity))
         .max_by_key(|severity| severity_rank(*severity))
         .unwrap_or(Severity::Unknown)
 }

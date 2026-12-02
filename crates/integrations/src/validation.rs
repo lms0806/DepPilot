@@ -3,13 +3,14 @@ use serde::Deserialize;
 use std::{
     collections::BTreeMap,
     fs,
-    io::Read,
+    io::{Error as IoError, Read},
     path::{Path, PathBuf},
-    process::Stdio,
+    process::{Child, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    thread::{self, JoinHandle},
     time::Duration,
 };
 use thiserror::Error;
@@ -33,7 +34,7 @@ pub struct ValidationResult {
 #[derive(Debug, Error)]
 pub enum ValidationError {
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
 }
@@ -129,15 +130,15 @@ pub fn run(project_path: &Path) -> Result<Vec<ValidationResult>, ValidationError
         .collect()
 }
 
-fn read_output<T: Read + Send + 'static>(mut reader: T) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
+fn read_output<T: Read + Send + 'static>(mut reader: T) -> JoinHandle<Vec<u8>> {
+    thread::spawn(move || {
         let mut output = Vec::new();
         let _ = reader.read_to_end(&mut output);
         output
     })
 }
 
-fn terminate_process_tree(child: &mut std::process::Child) {
+fn terminate_process_tree(child: &mut Child) {
     if cfg!(windows) {
         let _ = hidden_command("taskkill")
             .args(["/PID", &child.id().to_string(), "/T", "/F"])
@@ -172,7 +173,7 @@ pub fn run_command(
         if child.try_wait()?.is_some() {
             break;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        thread::sleep(Duration::from_millis(100));
     }
     let status = child.wait()?;
     let stdout = stdout_reader

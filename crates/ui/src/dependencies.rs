@@ -23,7 +23,7 @@ impl DepPilotView {
                     rows.into_iter().enumerate().collect::<VecDeque<_>>(),
                 ));
                 let results = Arc::new(Mutex::new(Vec::new()));
-                std::thread::scope(|scope| {
+                thread::scope(|scope| {
                     for _ in 0..worker_count {
                         let queue = Arc::clone(&queue);
                         let results = Arc::clone(&results);
@@ -31,7 +31,7 @@ impl DepPilotView {
                             loop {
                                 let next = queue
                                     .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .unwrap_or_else(PoisonError::into_inner)
                                     .pop_front();
                                 let Some((index, mut row)) = next else {
                                     break;
@@ -65,17 +65,15 @@ impl DepPilotView {
                                 };
                                 results
                                     .lock()
-                                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                                    .unwrap_or_else(PoisonError::into_inner)
                                     .push((index, row, vulnerabilities, failures));
                             }
                         });
                     }
                 });
                 let mut results = {
-                    let mut results = results
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    std::mem::take(&mut *results)
+                    let mut results = results.lock().unwrap_or_else(PoisonError::into_inner);
+                    take(&mut *results)
                 };
                 results.sort_unstable_by_key(|(index, _, _, _)| *index);
                 let mut rows = Vec::with_capacity(results.len());
@@ -315,7 +313,7 @@ impl DepPilotView {
         }
         protected_paths.sort();
         protected_paths.dedup();
-        match deppilot_core::git::paths_have_changes(&project_path, &protected_paths) {
+        match git::paths_have_changes(&project_path, &protected_paths) {
             Ok(true) => {
                 self.status =
                     "업데이트할 manifest 또는 lock 파일에 기존 변경이 있어 중단했습니다".into();
@@ -715,7 +713,7 @@ pub(super) fn update_workspace_dependency(
 ) -> Result<(), String> {
     use toml_edit::{DocumentMut, Item, Value};
 
-    let source = std::fs::read_to_string(manifest_path)
+    let source = fs::read_to_string(manifest_path)
         .map_err(|error| format!("{} 읽기 실패: {error}", manifest_path.display()))?;
     let mut document = source
         .parse::<DocumentMut>()
@@ -745,7 +743,7 @@ pub(super) fn update_workspace_dependency(
             ));
         }
     }
-    std::fs::write(manifest_path, document.to_string())
+    fs::write(manifest_path, document.to_string())
         .map_err(|error| format!("{} 저장 실패: {error}", manifest_path.display()))
 }
 

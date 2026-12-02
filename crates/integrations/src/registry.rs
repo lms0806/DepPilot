@@ -1,19 +1,23 @@
 use async_trait::async_trait;
 use deppilot_core::Ecosystem;
+use reqwest::{
+    Client, Error as ReqwestError, blocking::Client as BlockingClient,
+    header::USER_AGENT as USER_AGENT_HEADER,
+};
 use std::sync::OnceLock;
 use thiserror::Error;
 
 const USER_AGENT: &str = "DepPilot/0.1.0 (desktop dependency manager)";
 
-fn blocking_client() -> &'static reqwest::blocking::Client {
-    static CLIENT: OnceLock<reqwest::blocking::Client> = OnceLock::new();
-    CLIENT.get_or_init(reqwest::blocking::Client::new)
+fn blocking_client() -> &'static BlockingClient {
+    static CLIENT: OnceLock<BlockingClient> = OnceLock::new();
+    CLIENT.get_or_init(BlockingClient::new)
 }
 
 #[derive(Debug, Error)]
 pub enum RegistryError {
     #[error(transparent)]
-    Http(#[from] reqwest::Error),
+    Http(#[from] ReqwestError),
     #[error("패키지를 찾을 수 없습니다")]
     NotFound,
 }
@@ -22,12 +26,12 @@ pub trait Registry {
     async fn latest(&self, ecosystem: Ecosystem, package: &str) -> Result<String, RegistryError>;
 }
 pub struct HttpRegistry {
-    client: reqwest::Client,
+    client: Client,
 }
 impl Default for HttpRegistry {
     fn default() -> Self {
         Self {
-            client: reqwest::Client::new(),
+            client: Client::new(),
         }
     }
 }
@@ -41,7 +45,7 @@ impl Registry for HttpRegistry {
         let v: serde_json::Value = self
             .client
             .get(url)
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .header(USER_AGENT_HEADER, USER_AGENT)
             .send()
             .await?
             .error_for_status()?
@@ -66,7 +70,7 @@ impl HttpRegistry {
         };
         let value: serde_json::Value = blocking_client()
             .get(url)
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .header(USER_AGENT_HEADER, USER_AGENT)
             .send()?
             .error_for_status()?
             .json()?;

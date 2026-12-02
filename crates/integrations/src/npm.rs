@@ -1,11 +1,11 @@
 use deppilot_core::{Dependency, DependencyKind, Ecosystem};
 use serde::Deserialize;
-use std::{collections::BTreeMap, fs, path::Path};
+use std::{collections::BTreeMap, fs, io::Error as IoError, path::Path};
 use thiserror::Error;
 #[derive(Debug, Error)]
 pub enum NpmError {
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]

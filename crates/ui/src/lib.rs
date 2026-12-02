@@ -2,10 +2,15 @@
 
 use deppilot_core::{
     Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind,
-    Vulnerability, classify_update, process::hidden_command, summarize_updates,
+    Vulnerability, classify_update,
+    git::{self, ChangedFile, GitStatus},
+    process::hidden_command,
+    summarize_updates,
 };
 use deppilot_integrations::{
-    audit, cargo, npm, osv, registry::HttpRegistry, validation::ProjectValidationResult,
+    audit, cargo, npm, osv,
+    registry::HttpRegistry,
+    validation::{self, ProjectValidationResult},
 };
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
 use gpui::{
@@ -14,8 +19,14 @@ use gpui::{
 };
 use std::{
     collections::{HashSet, VecDeque},
+    fs,
+    mem::take,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -94,11 +105,11 @@ pub struct DepPilotView {
     vulnerabilities: Vec<SecurityFinding>,
     request_failures: Vec<RequestFailure>,
     security_checked: bool,
-    git_status: Option<deppilot_core::git::GitStatus>,
+    git_status: Option<GitStatus>,
     git_diff: String,
     git_diff_staged: bool,
-    git_unstaged_files: Vec<deppilot_core::git::ChangedFile>,
-    git_staged_files: Vec<deppilot_core::git::ChangedFile>,
+    git_unstaged_files: Vec<ChangedFile>,
+    git_staged_files: Vec<ChangedFile>,
     selected_git_file: Option<String>,
     status: String,
     busy: bool,
@@ -112,7 +123,7 @@ pub struct DepPilotView {
     validation_results: Vec<ProjectValidationResult>,
     collapsed_validation_projects: HashSet<PathBuf>,
     validation_progress: Option<ValidationProgress>,
-    validation_cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+    validation_cancel: Option<Arc<AtomicBool>>,
 }
 
 impl DepPilotView {
@@ -126,7 +137,7 @@ impl DepPilotView {
             if project.detected_from.is_some() {
                 continue;
             }
-            let Ok(repository_root) = deppilot_core::git::repository_root(&project.path) else {
+            let Ok(repository_root) = git::repository_root(&project.path) else {
                 continue;
             };
             if repository_root == project.path {

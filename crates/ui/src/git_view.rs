@@ -15,8 +15,8 @@ impl DepPilotView {
             self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
             return;
         };
-        let unstaged = deppilot_core::git::changed_files(&project_path, false);
-        let staged = deppilot_core::git::changed_files(&project_path, true);
+        let unstaged = git::changed_files(&project_path, false);
+        let staged = git::changed_files(&project_path, true);
         let (Ok(unstaged), Ok(staged)) = (unstaged, staged) else {
             self.status = "Git 변경 파일 조회에 실패했습니다".into();
             return;
@@ -25,7 +25,7 @@ impl DepPilotView {
         let previous_staged = self.git_diff_staged;
         self.git_unstaged_files = unstaged;
         self.git_staged_files = staged;
-        self.git_status = deppilot_core::git::status(&project_path).ok();
+        self.git_status = git::status(&project_path).ok();
         let previous_exists = previous_path.as_ref().is_some_and(|path| {
             let files = if previous_staged {
                 &self.git_staged_files
@@ -46,7 +46,7 @@ impl DepPilotView {
         self.selected_git_file = selection.clone();
         self.git_diff_staged = selection_staged;
         self.git_diff = match selection {
-            Some(path) => deppilot_core::git::diff_file(&project_path, &path, selection_staged)
+            Some(path) => git::diff_file(&project_path, &path, selection_staged)
                 .unwrap_or_else(|error| format!("diff 조회 실패: {error}")),
             None => String::new(),
         };
@@ -65,7 +65,7 @@ impl DepPilotView {
             self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
             return;
         };
-        self.git_diff = deppilot_core::git::diff_file(project_path, &path, staged)
+        self.git_diff = git::diff_file(project_path, &path, staged)
             .unwrap_or_else(|error| format!("diff 조회 실패: {error}"));
         self.selected_git_file = Some(path);
         self.git_diff_staged = staged;
@@ -85,9 +85,9 @@ impl DepPilotView {
             return;
         };
         let result = if staged {
-            deppilot_core::git::unstage_file(&project_path, path)
+            git::unstage_file(&project_path, path)
         } else {
-            deppilot_core::git::stage_file(&project_path, path)
+            git::stage_file(&project_path, path)
         };
         match result {
             Ok(()) => {
@@ -130,7 +130,7 @@ impl DepPilotView {
             cx.notify();
             return;
         };
-        match deppilot_core::git::commit(&project_path, &message) {
+        match git::commit(&project_path, &message) {
             Ok(summary) => {
                 self.commit_input.update(cx, |input, cx| input.clear(cx));
                 self.load_git_changes();
@@ -143,7 +143,7 @@ impl DepPilotView {
 
     fn git_file_list(
         &self,
-        files: &[deppilot_core::git::ChangedFile],
+        files: &[ChangedFile],
         staged: bool,
         cx: &mut Context<Self>,
     ) -> gpui::Div {

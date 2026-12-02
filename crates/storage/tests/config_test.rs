@@ -1,4 +1,5 @@
 use deppilot_storage::config::AppConfig;
+use std::fs;
 
 #[test]
 fn defaults_auto_check_interval_to_ten_minutes() {
@@ -23,7 +24,7 @@ fn defaults_auto_check_interval_to_ten_minutes() {
 fn migrates_the_removed_ten_second_test_interval() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.json");
-    std::fs::write(
+    fs::write(
         &path,
         r#"{
             "projects": [],

@@ -4,15 +4,17 @@ use serde::Deserialize;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
+    io::Error as IoError,
     path::{Path, PathBuf},
 };
 use thiserror::Error;
+use toml::de::Error as TomlError;
 #[derive(Debug, Error)]
 pub enum CargoManifestError {
     #[error(transparent)]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
     #[error(transparent)]
-    Toml(#[from] toml::de::Error),
+    Toml(#[from] TomlError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error("cargo metadata 실행 실패: {0}")]

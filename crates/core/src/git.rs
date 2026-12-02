@@ -1,7 +1,9 @@
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
+    io::Error as IoError,
     path::{Component, Path, PathBuf},
+    process::Output,
 };
 use thiserror::Error;
 
@@ -24,7 +26,7 @@ impl GitStatus {
 #[derive(Debug, Error)]
 pub enum GitError {
     #[error("git 실행 실패: {0}")]
-    Io(#[from] std::io::Error),
+    Io(#[from] IoError),
     #[error("Git 저장소가 아니거나 명령이 실패했습니다: {0}")]
     Failed(String),
 }
@@ -300,7 +302,7 @@ fn validate_relative_path(path: &str) -> Result<&Path, GitError> {
     Ok(relative)
 }
 
-fn command_result(output: &std::process::Output) -> Result<(), GitError> {
+fn command_result(output: &Output) -> Result<(), GitError> {
     if output.status.success() {
         Ok(())
     } else {
