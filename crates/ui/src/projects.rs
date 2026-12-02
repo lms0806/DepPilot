@@ -126,80 +126,9 @@ impl DepPilotView {
         let mut rows = Vec::new();
         let mut errors = Vec::new();
         for index in indices {
-            let Some(project) = self.config.projects.get(index).cloned() else {
-                continue;
-            };
-            let mut parsed = Vec::new();
-            if project.path.join("package.json").exists() {
-                match npm::parse_manifest(&project.path.join("package.json")) {
-                    Ok(mut dependencies) => {
-                        let package_lock = project.path.join("package-lock.json");
-                        if package_lock.exists() {
-                            if let Err(error) =
-                                npm::apply_lock_versions(&package_lock, &mut dependencies)
-                            {
-                                errors
-                                    .push(format!("{}: package-lock.json: {error}", project.name));
-                            }
-                        } else if let Err(error) = npm::apply_pnpm_lock_versions(
-                            &project.path.join("pnpm-lock.yaml"),
-                            &mut dependencies,
-                        ) {
-                            errors.push(format!("{}: pnpm-lock.yaml: {error}", project.name));
-                        }
-                        parsed.extend(
-                            dependencies
-                                .into_iter()
-                                .map(|dependency| (None, None, false, dependency)),
-                        );
-                    }
-                    Err(error) => errors.push(format!("{}: package.json: {error}", project.name)),
-                }
-            }
-            if project.path.join("Cargo.toml").exists() && project.path.join("Cargo.lock").exists()
-            {
-                match cargo::parse_workspace(&project.path) {
-                    Ok(workspace_crates) => {
-                        for workspace_crate in workspace_crates {
-                            let crate_name = workspace_crate.name;
-                            let manifest_path = workspace_crate.manifest_path;
-                            let cargo_workspace = workspace_crate.is_workspace;
-                            let mut dependencies = workspace_crate.dependencies;
-                            if let Err(error) = cargo::apply_lock_versions(
-                                &project.path.join("Cargo.lock"),
-                                &mut dependencies,
-                            ) {
-                                errors.push(format!(
-                                    "{} / {}: Cargo.lock: {error}",
-                                    project.name, crate_name
-                                ));
-                            }
-                            parsed.extend(dependencies.into_iter().map(|dependency| {
-                                (
-                                    Some(crate_name.clone()),
-                                    Some(manifest_path.clone()),
-                                    cargo_workspace,
-                                    dependency,
-                                )
-                            }));
-                        }
-                    }
-                    Err(error) => {
-                        errors.push(format!("{}: Cargo workspace: {error}", project.name))
-                    }
-                }
-            }
-            rows.extend(parsed.into_iter().map(
-                |(crate_name, manifest_path, cargo_workspace, dependency)| DependencyRow {
-                    project_index: index,
-                    project_name: project.name.clone(),
-                    crate_name,
-                    manifest_path,
-                    cargo_workspace,
-                    dependency,
-                    latest: None,
-                },
-            ));
+            let (mut project_rows, mut project_errors) = self.scan_project_dependencies(index);
+            rows.append(&mut project_rows);
+            errors.append(&mut project_errors);
         }
         self.dependencies = rows;
         self.collapsed_dependency_projects = self
@@ -228,6 +157,136 @@ impl DepPilotView {
                 errors.len()
             )
         };
+    }
+    pub(super) fn rescan_updated_project(&mut self, project_index: usize) {
+        let previous_latest = self
+            .dependencies
+            .iter()
+            .filter(|row| row.project_index == project_index)
+            .map(|row| {
+                (
+                    row.crate_name.clone(),
+                    row.dependency.name.clone(),
+                    row.latest.clone(),
+                )
+            })
+            .collect::<Vec<_>>();
+        let (mut rows, errors) = self.scan_project_dependencies(project_index);
+        for row in &mut rows {
+            row.latest = previous_latest
+                .iter()
+                .find(|(crate_name, dependency_name, _)| {
+                    crate_name == &row.crate_name && dependency_name == &row.dependency.name
+                })
+                .and_then(|(_, _, latest)| latest.clone());
+        }
+        self.dependencies
+            .retain(|row| row.project_index != project_index);
+        self.dependencies.extend(rows);
+        self.selected_dependencies.retain(|selection| {
+            selection
+                .split_once(':')
+                .and_then(|(index, _)| index.parse::<usize>().ok())
+                != Some(project_index)
+        });
+        let project_name = self
+            .config
+            .projects
+            .get(project_index)
+            .map(|project| project.name.as_str());
+        if let Some(project_name) = project_name {
+            self.vulnerabilities
+                .retain(|finding| finding.project_name != project_name);
+            self.request_failures
+                .retain(|failure| failure.project_name != project_name);
+        }
+        self.collapsed_dependency_projects.insert(project_index);
+        self.upgrade_confirmation = false;
+        if self.selected_project == Some(project_index) {
+            self.load_git_changes();
+        }
+        self.status = if errors.is_empty() {
+            "업데이트한 프로젝트의 의존성만 다시 읽었습니다".into()
+        } else {
+            format!("업데이트한 프로젝트 재분석 오류 {}건", errors.len())
+        };
+    }
+    fn scan_project_dependencies(&self, index: usize) -> (Vec<DependencyRow>, Vec<String>) {
+        let Some(project) = self.config.projects.get(index) else {
+            return (Vec::new(), Vec::new());
+        };
+        let mut parsed = Vec::new();
+        let mut errors = Vec::new();
+        if project.path.join("package.json").exists() {
+            match npm::parse_manifest(&project.path.join("package.json")) {
+                Ok(mut dependencies) => {
+                    let package_lock = project.path.join("package-lock.json");
+                    if package_lock.exists() {
+                        if let Err(error) =
+                            npm::apply_lock_versions(&package_lock, &mut dependencies)
+                        {
+                            errors.push(format!("{}: package-lock.json: {error}", project.name));
+                        }
+                    } else if let Err(error) = npm::apply_pnpm_lock_versions(
+                        &project.path.join("pnpm-lock.yaml"),
+                        &mut dependencies,
+                    ) {
+                        errors.push(format!("{}: pnpm-lock.yaml: {error}", project.name));
+                    }
+                    parsed.extend(
+                        dependencies
+                            .into_iter()
+                            .map(|dependency| (None, None, false, dependency)),
+                    );
+                }
+                Err(error) => errors.push(format!("{}: package.json: {error}", project.name)),
+            }
+        }
+        if project.path.join("Cargo.toml").exists() && project.path.join("Cargo.lock").exists() {
+            match cargo::parse_workspace(&project.path) {
+                Ok(workspace_crates) => {
+                    for workspace_crate in workspace_crates {
+                        let crate_name = workspace_crate.name;
+                        let manifest_path = workspace_crate.manifest_path;
+                        let cargo_workspace = workspace_crate.is_workspace;
+                        let mut dependencies = workspace_crate.dependencies;
+                        if let Err(error) = cargo::apply_lock_versions(
+                            &project.path.join("Cargo.lock"),
+                            &mut dependencies,
+                        ) {
+                            errors.push(format!(
+                                "{} / {}: Cargo.lock: {error}",
+                                project.name, crate_name
+                            ));
+                        }
+                        parsed.extend(dependencies.into_iter().map(|dependency| {
+                            (
+                                Some(crate_name.clone()),
+                                Some(manifest_path.clone()),
+                                cargo_workspace,
+                                dependency,
+                            )
+                        }));
+                    }
+                }
+                Err(error) => errors.push(format!("{}: Cargo workspace: {error}", project.name)),
+            }
+        }
+        let rows = parsed
+            .into_iter()
+            .map(
+                |(crate_name, manifest_path, cargo_workspace, dependency)| DependencyRow {
+                    project_index: index,
+                    project_name: project.name.clone(),
+                    crate_name,
+                    manifest_path,
+                    cargo_workspace,
+                    dependency,
+                    latest: None,
+                },
+            )
+            .collect();
+        (rows, errors)
     }
     pub(super) fn validate_selected_projects(&mut self, cx: &mut Context<Self>) {
         if self.busy {

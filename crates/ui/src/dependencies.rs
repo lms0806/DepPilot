@@ -318,7 +318,7 @@ impl DepPilotView {
                 this.busy = false;
                 match result {
                     Ok(project) => {
-                        this.scan_selected();
+                        this.rescan_updated_project(project_index);
                         this.start_project_validation(vec![project], cx);
                     }
                     Err(error) => this.status = format!("업데이트 실패: {error}"),
