@@ -60,8 +60,10 @@ infinite_loop = "deny"              # 종료 조건 없는 무한 루프 도입 
 cast_lossless = "deny"              # 손실 없는 as 변환 대신 From::from 사용 유도
 indexing_slicing = "warn"           # 범위를 벗어난 인덱싱·슬라이싱으로 인한 panic 감지
 large_futures = "warn"              # 상태 머신이 큰 Future를 스택에 보관하는 문제 감지
+string_slice = "deny"               # UTF-8 문자 경계를 무시한 문자열 슬라이싱 방지
 large_stack_arrays = "deny"         # 큰 배열을 스택에 직접 할당하는 문제 방지
 rc_buffer = "deny"                  # Arc<Vec<T>>·Rc<String> 대신 슬라이스·str 공유 유도
+
 redundant_clone = "warn"            # 불필요한 clone() 호출 감지
 needless_pass_by_value = "warn"     # 불필요한 소유권 이전 감지
 needless_borrow = "warn"            # 불필요한 참조 사용 감지

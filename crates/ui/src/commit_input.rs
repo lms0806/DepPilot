@@ -171,10 +171,10 @@ impl CommitInput {
         }
     }
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(
-                self.content[self.selected.clone()].to_string(),
-            ));
+        if let Some(selected) = self.content.get(self.selected.clone())
+            && !selected.is_empty()
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
         }
     }
     fn cut(&mut self, _: &Cut, window: &mut Window, cx: &mut Context<Self>) {
@@ -249,9 +249,9 @@ impl CommitInput {
         utf8
     }
     fn to_utf16(&self, offset: usize) -> usize {
-        self.content[..self.clamp_byte_offset(offset)]
-            .encode_utf16()
-            .count()
+        self.content
+            .get(..self.clamp_byte_offset(offset))
+            .map_or(0, |prefix| prefix.encode_utf16().count())
     }
     fn range_from_utf16(&self, range: Range<usize>) -> Range<usize> {
         self.utf8_offset_from_utf16(range.start)..self.utf8_offset_from_utf16(range.end)
@@ -271,7 +271,7 @@ impl EntityInputHandler for CommitInput {
     ) -> Option<String> {
         let r = self.range_from_utf16(range);
         actual.replace(self.range_to_utf16(&r));
-        Some(self.content[r].to_string())
+        self.content.get(r).map(str::to_owned)
     }
     fn selected_text_range(
         &mut self,
@@ -302,13 +302,9 @@ impl EntityInputHandler for CommitInput {
             .or(self.marked.clone())
             .unwrap_or(self.selected.clone());
         let r = self.valid_range(r);
-        self.content = format!(
-            "{}{}{}",
-            &self.content[..r.start],
-            text,
-            &self.content[r.end..]
-        )
-        .into();
+        let mut content = self.content.to_string();
+        content.replace_range(r.clone(), text);
+        self.content = content.into();
         let end = r.start + text.len();
         self.selected = end..end;
         self.marked = None;
@@ -327,13 +323,9 @@ impl EntityInputHandler for CommitInput {
             .or(self.marked.clone())
             .unwrap_or(self.selected.clone());
         let r = self.valid_range(r);
-        self.content = format!(
-            "{}{}{}",
-            &self.content[..r.start],
-            text,
-            &self.content[r.end..]
-        )
-        .into();
+        let mut content = self.content.to_string();
+        content.replace_range(r.clone(), text);
+        self.content = content.into();
         self.marked = (!text.is_empty()).then_some(r.start..r.start + text.len());
         self.selected = selection
             .map(|s| {
