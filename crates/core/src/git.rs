@@ -78,23 +78,38 @@ pub fn paths_have_changes(repo: &Path, paths: &[PathBuf]) -> Result<bool, GitErr
         return Ok(false);
     }
     let root = repository_root(repo)?;
+    let comparable_root = fs::canonicalize(&root)?;
     let mut relative_paths = Vec::with_capacity(paths.len());
     for path in paths {
         let relative = if path.is_absolute() {
-            path.strip_prefix(&root).map_err(|_| {
-                GitError::Failed(format!(
-                    "Git 저장소 밖의 파일은 확인할 수 없습니다: {}",
-                    path.display()
-                ))
-            })?
+            let comparable_path = fs::canonicalize(path).or_else(|error| {
+                path.parent()
+                    .map(|parent| {
+                        fs::canonicalize(parent)
+                            .map(|parent| parent.join(path.file_name().unwrap_or_default()))
+                    })
+                    .unwrap_or(Err(error))
+            })?;
+            comparable_path
+                .strip_prefix(&comparable_root)
+                .map_err(|_| {
+                    GitError::Failed(format!(
+                        "Git 저장소 밖의 파일은 확인할 수 없습니다: {}",
+                        path.display()
+                    ))
+                })?
+                .to_owned()
         } else {
-            path.as_path()
+            path.to_owned()
         };
-        relative_paths.push(validate_relative_path(
-            relative
-                .to_str()
-                .ok_or_else(|| GitError::Failed("UTF-8이 아닌 파일 경로입니다".into()))?,
-        )?);
+        relative_paths.push(
+            validate_relative_path(
+                relative
+                    .to_str()
+                    .ok_or_else(|| GitError::Failed("UTF-8이 아닌 파일 경로입니다".into()))?,
+            )?
+            .to_owned(),
+        );
     }
     let output = hidden_command("git")
         .args(["status", "--porcelain=v1", "--untracked-files=all", "--"])
