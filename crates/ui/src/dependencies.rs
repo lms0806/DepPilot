@@ -250,21 +250,6 @@ impl DepPilotView {
         }
         let project = self.config.projects[project_index].clone();
         let project_path = project.path.clone();
-        match deppilot_core::git::status(&project_path) {
-            Ok(status) if !status.is_clean() => {
-                self.status =
-                    "기존 변경 보호를 위해 Git 작업 트리가 깨끗할 때만 업데이트할 수 있습니다"
-                        .into();
-                self.upgrade_confirmation = false;
-                return;
-            }
-            Err(error) => {
-                self.status = format!("업데이트 전 Git 상태 확인 실패: {error}");
-                self.upgrade_confirmation = false;
-                return;
-            }
-            _ => {}
-        }
         let selected = selected_rows
             .into_iter()
             .filter_map(|row| {
@@ -299,6 +284,45 @@ impl DepPilotView {
             self.status = "Cargo.toml 경로를 확인할 수 없어 업데이트를 중단했습니다".into();
             self.upgrade_confirmation = false;
             return;
+        }
+        let mut protected_paths = selected
+            .iter()
+            .filter_map(|update| update.manifest_path.clone())
+            .collect::<Vec<_>>();
+        if has_npm_updates {
+            protected_paths.push(project_path.join("package.json"));
+            if let Some(manager) = manager {
+                protected_paths.push(project_path.join(if manager == "pnpm" {
+                    "pnpm-lock.yaml"
+                } else {
+                    "package-lock.json"
+                }));
+            }
+        }
+        if selected
+            .iter()
+            .any(|update| update.ecosystem == Ecosystem::Cargo)
+        {
+            let cargo_lock = project_path.join("Cargo.lock");
+            if cargo_lock.exists() {
+                protected_paths.push(cargo_lock);
+            }
+        }
+        protected_paths.sort();
+        protected_paths.dedup();
+        match deppilot_core::git::paths_have_changes(&project_path, &protected_paths) {
+            Ok(true) => {
+                self.status =
+                    "업데이트할 manifest 또는 lock 파일에 기존 변경이 있어 중단했습니다".into();
+                self.upgrade_confirmation = false;
+                return;
+            }
+            Err(error) => {
+                self.status = format!("업데이트 대상 파일의 Git 상태 확인 실패: {error}");
+                self.upgrade_confirmation = false;
+                return;
+            }
+            Ok(false) => {}
         }
         self.busy = true;
         self.upgrade_confirmation = false;

@@ -72,6 +72,42 @@ pub fn status(repo: &Path) -> Result<GitStatus, GitError> {
     })
 }
 
+pub fn paths_have_changes(repo: &Path, paths: &[PathBuf]) -> Result<bool, GitError> {
+    if paths.is_empty() {
+        return Ok(false);
+    }
+    let root = repository_root(repo)?;
+    let mut relative_paths = Vec::with_capacity(paths.len());
+    for path in paths {
+        let relative = if path.is_absolute() {
+            path.strip_prefix(&root).map_err(|_| {
+                GitError::Failed(format!(
+                    "Git 저장소 밖의 파일은 확인할 수 없습니다: {}",
+                    path.display()
+                ))
+            })?
+        } else {
+            path.as_path()
+        };
+        relative_paths.push(validate_relative_path(
+            relative
+                .to_str()
+                .ok_or_else(|| GitError::Failed("UTF-8이 아닌 파일 경로입니다".into()))?,
+        )?);
+    }
+    let output = Command::new("git")
+        .args(["status", "--porcelain=v1", "--untracked-files=all", "--"])
+        .args(&relative_paths)
+        .current_dir(root)
+        .output()?;
+    if !output.status.success() {
+        return Err(GitError::Failed(
+            String::from_utf8_lossy(&output.stderr).trim().into(),
+        ));
+    }
+    Ok(!output.stdout.is_empty())
+}
+
 pub fn diff(repo: &Path, staged: bool) -> Result<String, GitError> {
     let root = repository_root(repo)?;
     let mut command = Command::new("git");
