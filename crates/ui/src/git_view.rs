@@ -6,7 +6,15 @@ impl DepPilotView {
             self.status = "프로젝트를 먼저 선택하세요".into();
             return;
         };
-        let project_path = self.config.projects[index].path.clone();
+        let Some(project_path) = self
+            .config
+            .projects
+            .get(index)
+            .map(|project| project.path.clone())
+        else {
+            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
+            return;
+        };
         let unstaged = deppilot_core::git::changed_files(&project_path, false);
         let staged = deppilot_core::git::changed_files(&project_path, true);
         let (Ok(unstaged), Ok(staged)) = (unstaged, staged) else {
@@ -52,7 +60,11 @@ impl DepPilotView {
         let Some(index) = self.selected_project else {
             return;
         };
-        let project_path = &self.config.projects[index].path;
+        let Some(project_path) = self.config.projects.get(index).map(|project| &project.path)
+        else {
+            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
+            return;
+        };
         self.git_diff = deppilot_core::git::diff_file(project_path, &path, staged)
             .unwrap_or_else(|error| format!("diff 조회 실패: {error}"));
         self.selected_git_file = Some(path);
@@ -63,7 +75,15 @@ impl DepPilotView {
             self.status = "프로젝트를 먼저 선택하세요".into();
             return;
         };
-        let project_path = self.config.projects[project_index].path.clone();
+        let Some(project_path) = self
+            .config
+            .projects
+            .get(project_index)
+            .map(|project| project.path.clone())
+        else {
+            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
+            return;
+        };
         let result = if staged {
             deppilot_core::git::unstage_file(&project_path, path)
         } else {
@@ -100,7 +120,16 @@ impl DepPilotView {
             cx.notify();
             return;
         }
-        let project_path = self.config.projects[index].path.clone();
+        let Some(project_path) = self
+            .config
+            .projects
+            .get(index)
+            .map(|project| project.path.clone())
+        else {
+            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
+            cx.notify();
+            return;
+        };
         match deppilot_core::git::commit(&project_path, &message) {
             Ok(summary) => {
                 self.commit_input.update(cx, |input, cx| input.clear(cx));

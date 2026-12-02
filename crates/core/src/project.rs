@@ -47,12 +47,12 @@ impl ProjectScanner {
                 _ => continue,
             };
             let canonical = parent.canonicalize().unwrap_or_else(|_| parent.to_owned());
-            if let Some(index) = found
-                .iter()
-                .position(|p: &DetectedProject| p.path == canonical)
+            if let Some(project) = found
+                .iter_mut()
+                .find(|project: &&mut DetectedProject| project.path == canonical)
             {
-                if !found[index].ecosystems.contains(&ecosystem) {
-                    found[index].ecosystems.push(ecosystem);
+                if !project.ecosystems.contains(&ecosystem) {
+                    project.ecosystems.push(ecosystem);
                 }
             } else if seen.insert(canonical.clone()) {
                 found.push(DetectedProject {

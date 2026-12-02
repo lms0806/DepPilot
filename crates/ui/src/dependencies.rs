@@ -249,7 +249,11 @@ impl DepPilotView {
             self.upgrade_confirmation = false;
             return;
         }
-        let project = self.config.projects[project_index].clone();
+        let Some(project) = self.config.projects.get(project_index).cloned() else {
+            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
+            self.upgrade_confirmation = false;
+            return;
+        };
         let project_path = project.path.clone();
         let selected = selected_rows
             .into_iter()

@@ -157,15 +157,19 @@ pub fn changed_files(repo: &Path, staged: bool) -> Result<Vec<ChangedFile>, GitE
             continue;
         }
         let bytes = line.as_bytes();
-        let index_status = char::from(bytes[0]);
-        let worktree_status = char::from(bytes[1]);
+        let (Some(index_status), Some(worktree_status), Some(raw_path)) = (
+            bytes.first().copied().map(char::from),
+            bytes.get(1).copied().map(char::from),
+            line.get(3..),
+        ) else {
+            continue;
+        };
         let include = if staged {
             index_status != ' ' && index_status != '?'
         } else {
             worktree_status != ' ' || (index_status == '?' && worktree_status == '?')
         };
         if include {
-            let raw_path = &line[3..];
             let path = raw_path
                 .rsplit_once(" -> ")
                 .map_or(raw_path, |(_, renamed)| renamed)

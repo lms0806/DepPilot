@@ -62,3 +62,4 @@ needless_borrow = "warn"            # 불필요한 참조 사용 감지
 redundant_allocation = "warn"       # 불필요한 메모리 할당 감지
 unwrap_used = "deny"                # 실패 시 panic하는 unwrap()/unwrap_err() 사용 금지
 too_many_lines = "deny"             # 200줄을 넘는 함수·메서드 방지 (clippy.toml)
+indexing_slicing = "warn"           # 범위를 벗어난 인덱싱·슬라이싱으로 인한 panic 감지
