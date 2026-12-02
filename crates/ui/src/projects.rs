@@ -16,9 +16,9 @@ impl DepPilotView {
         cx.spawn(async move |view, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
                 let _ = view.update(cx, |this, cx| {
-                    let mut added = 0;
+                    let mut added: usize = 0;
                     for path in paths {
-                        added += this.register_path(&path);
+                        added = added.saturating_add(this.register_path(&path));
                     }
                     this.save();
                     this.status = format!("프로젝트 {added}개를 등록했습니다");
@@ -39,7 +39,7 @@ impl DepPilotView {
         } else {
             detected.into_iter().map(|p| p.path).collect()
         };
-        let mut added = 0;
+        let mut added: usize = 0;
         for path in paths {
             if self.config.projects.iter().any(|p| p.path == path) {
                 continue;
@@ -55,7 +55,7 @@ impl DepPilotView {
                 path,
                 enabled: true,
             });
-            added += 1;
+            added = added.saturating_add(1);
         }
         added
     }
@@ -403,7 +403,7 @@ impl DepPilotView {
                 } else {
                     format!(
                         "프로젝트 검증 완료: 성공 {succeeded}개, 실패 {}개",
-                        total - succeeded
+                        total.saturating_sub(succeeded)
                     )
                 };
                 cx.notify();
@@ -482,7 +482,12 @@ impl DepPilotView {
         for (command_index, command) in project.commands.iter().enumerate() {
             command_results = command_results.child(
                 div()
-                    .id(("validation-command", project_index * 100 + command_index))
+                    .id((
+                        "validation-command",
+                        project_index
+                            .saturating_mul(100)
+                            .saturating_add(command_index),
+                    ))
                     .p_3()
                     .rounded_md()
                     .bg(if command.success {

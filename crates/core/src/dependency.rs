@@ -55,13 +55,15 @@ pub fn summarize_updates(kinds: impl IntoIterator<Item = UpdateKind>) -> UpdateS
     let mut summary = UpdateSummary::default();
     for kind in kinds {
         match kind {
-            UpdateKind::Major => summary.major += 1,
-            UpdateKind::Minor => summary.minor += 1,
-            UpdateKind::Patch => summary.patch += 1,
-            UpdateKind::PreRelease => summary.pre_release += 1,
+            UpdateKind::Major => summary.major = summary.major.saturating_add(1),
+            UpdateKind::Minor => summary.minor = summary.minor.saturating_add(1),
+            UpdateKind::Patch => summary.patch = summary.patch.saturating_add(1),
+            UpdateKind::PreRelease => {
+                summary.pre_release = summary.pre_release.saturating_add(1);
+            }
             UpdateKind::UpToDate | UpdateKind::Unknown => continue,
         }
-        summary.total += 1;
+        summary.total = summary.total.saturating_add(1);
     }
     summary
 }

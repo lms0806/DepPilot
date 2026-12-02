@@ -373,20 +373,22 @@ impl DepPilotView {
                     .iter()
                     .filter(|dependency| dependency.project_index == project_index)
                     .count();
-                let mut major_count = 0;
-                let mut minor_count = 0;
-                let mut patch_count = 0;
-                let mut pre_release_count = 0;
+                let mut major_count: usize = 0;
+                let mut minor_count: usize = 0;
+                let mut patch_count: usize = 0;
+                let mut pre_release_count: usize = 0;
                 for dependency in self
                     .dependencies
                     .iter()
                     .filter(|dependency| dependency.project_index == project_index)
                 {
                     match dependency_update_kind(dependency) {
-                        UpdateKind::Major => major_count += 1,
-                        UpdateKind::Minor => minor_count += 1,
-                        UpdateKind::Patch => patch_count += 1,
-                        UpdateKind::PreRelease => pre_release_count += 1,
+                        UpdateKind::Major => major_count = major_count.saturating_add(1),
+                        UpdateKind::Minor => minor_count = minor_count.saturating_add(1),
+                        UpdateKind::Patch => patch_count = patch_count.saturating_add(1),
+                        UpdateKind::PreRelease => {
+                            pre_release_count = pre_release_count.saturating_add(1);
+                        }
                         _ => {}
                     }
                 }

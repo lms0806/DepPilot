@@ -1,4 +1,7 @@
-use std::{ops::Range, panic::Location};
+use std::{
+    ops::{Add, Range, Sub},
+    panic::Location,
+};
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
@@ -189,7 +192,7 @@ impl CommitInput {
         }
         match (&self.bounds, &self.layout) {
             (Some(bounds), Some(line)) if position.y <= bounds.bottom() => {
-                line.closest_index_for_x(position.x - bounds.left())
+                line.closest_index_for_x(position.x.sub(bounds.left()))
             }
             _ => self.content.len(),
         }
@@ -213,21 +216,21 @@ impl CommitInput {
         }
     }
     fn utf8_offset_from_utf16(&self, offset: usize) -> usize {
-        let mut utf8 = 0;
-        let mut utf16 = 0;
+        let mut utf8: usize = 0;
+        let mut utf16: usize = 0;
         for ch in self.content.chars() {
             if utf16 >= offset {
                 break;
             }
-            utf16 += ch.len_utf16();
-            utf8 += ch.len_utf8();
+            utf16 = utf16.saturating_add(ch.len_utf16());
+            utf8 = utf8.saturating_add(ch.len_utf8());
         }
         utf8
     }
     fn clamp_byte_offset(&self, offset: usize) -> usize {
         let mut offset = offset.min(self.content.len());
         while offset > 0 && !self.content.is_char_boundary(offset) {
-            offset -= 1;
+            offset = offset.saturating_sub(1);
         }
         offset
     }
@@ -237,14 +240,14 @@ impl CommitInput {
         start..end
     }
     fn utf8_offset_in(text: &str, utf16_offset: usize) -> usize {
-        let mut utf8 = 0;
-        let mut utf16 = 0;
+        let mut utf8: usize = 0;
+        let mut utf16: usize = 0;
         for ch in text.chars() {
             if utf16 >= utf16_offset {
                 break;
             }
-            utf16 += ch.len_utf16();
-            utf8 += ch.len_utf8();
+            utf16 = utf16.saturating_add(ch.len_utf16());
+            utf8 = utf8.saturating_add(ch.len_utf8());
         }
         utf8
     }
@@ -305,7 +308,7 @@ impl EntityInputHandler for CommitInput {
         let mut content = self.content.to_string();
         content.replace_range(r.clone(), text);
         self.content = content.into();
-        let end = r.start + text.len();
+        let end = r.start.saturating_add(text.len());
         self.selected = end..end;
         self.marked = None;
         cx.notify();
@@ -326,13 +329,14 @@ impl EntityInputHandler for CommitInput {
         let mut content = self.content.to_string();
         content.replace_range(r.clone(), text);
         self.content = content.into();
-        self.marked = (!text.is_empty()).then_some(r.start..r.start + text.len());
+        let text_end = r.start.saturating_add(text.len());
+        self.marked = (!text.is_empty()).then_some(r.start..text_end);
         self.selected = selection
             .map(|s| {
-                r.start + Self::utf8_offset_in(text, s.start)
-                    ..r.start + Self::utf8_offset_in(text, s.end)
+                r.start.saturating_add(Self::utf8_offset_in(text, s.start))
+                    ..r.start.saturating_add(Self::utf8_offset_in(text, s.end))
             })
-            .unwrap_or(r.start + text.len()..r.start + text.len());
+            .unwrap_or(text_end..text_end);
         self.selected = self.valid_range(self.selected.clone());
         cx.notify();
     }
@@ -346,8 +350,8 @@ impl EntityInputHandler for CommitInput {
         let line = self.layout.as_ref()?;
         let r = self.range_from_utf16(range);
         Some(Bounds::from_corners(
-            point(bounds.left() + line.x_for_index(r.start), bounds.top()),
-            point(bounds.left() + line.x_for_index(r.end), bounds.bottom()),
+            point(bounds.left().add(line.x_for_index(r.start)), bounds.top()),
+            point(bounds.left().add(line.x_for_index(r.end)), bounds.bottom()),
         ))
     }
     fn character_index_for_point(
@@ -440,7 +444,7 @@ impl Element for InputElement {
                     ..base.clone()
                 },
                 TextRun {
-                    len: display.len() - marked.end,
+                    len: display.len().saturating_sub(marked.end),
                     ..base
                 },
             ]
@@ -461,11 +465,11 @@ impl Element for InputElement {
             fill(
                 Bounds::from_corners(
                     point(
-                        bounds.left() + line.x_for_index(selected.start),
+                        bounds.left().add(line.x_for_index(selected.start)),
                         bounds.top(),
                     ),
                     point(
-                        bounds.left() + line.x_for_index(selected.end),
+                        bounds.left().add(line.x_for_index(selected.end)),
                         bounds.bottom(),
                     ),
                 ),
@@ -476,7 +480,7 @@ impl Element for InputElement {
             fill(
                 Bounds::new(
                     point(
-                        bounds.left() + line.x_for_index(input.cursor()),
+                        bounds.left().add(line.x_for_index(input.cursor())),
                         bounds.top(),
                     ),
                     size(px(1.), bounds.size.height),
