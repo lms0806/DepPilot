@@ -356,7 +356,7 @@ impl DepPilotView {
 }
 
 impl DepPilotView {
-    pub(super) fn dependency_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+    fn dependency_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_1();
         let mut previous_project = None;
         let mut previous_crate: Option<(usize, String)> = None;
@@ -530,6 +530,11 @@ impl DepPilotView {
                     })),
             );
         }
+        list
+    }
+
+    pub(super) fn dependency_page(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let list = self.dependency_list(cx);
         div()
             .flex()
             .flex_col()

@@ -111,6 +111,91 @@ impl DepPilotView {
         }
         cx.notify();
     }
+
+    fn git_file_list(
+        &self,
+        files: &[deppilot_core::git::ChangedFile],
+        staged: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let mut list = div().flex().flex_col().gap_1();
+        for (index, file) in files.iter().enumerate() {
+            let path = file.path.clone();
+            let action_path = path.clone();
+            let selected = self.git_diff_staged == staged
+                && self.selected_git_file.as_deref() == Some(file.path.as_str());
+            let status_color = match file.status {
+                'A' | '?' => rgb(0x22c55e),
+                'D' => rgb(0xef4444),
+                'R' => rgb(0xa78bfa),
+                _ => rgb(0xf59e0b),
+            };
+            list = list.child(
+                div()
+                    .id((
+                        if staged {
+                            "git-staged-file"
+                        } else {
+                            "git-file"
+                        },
+                        index,
+                    ))
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .cursor_pointer()
+                    .when(selected, |style| style.bg(rgb(0x1e3a5f)))
+                    .hover(|style| style.bg(rgb(0x1e293b)))
+                    .child(file.path.clone())
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_color(status_color)
+                                    .child(file.status.to_string()),
+                            )
+                            .child(
+                                div()
+                                    .id((
+                                        if staged {
+                                            "git-unstage-action"
+                                        } else {
+                                            "git-stage-action"
+                                        },
+                                        index,
+                                    ))
+                                    .w(px(24.))
+                                    .h(px(24.))
+                                    .rounded_md()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .bg(rgb(0x334155))
+                                    .hover(|style| style.bg(rgb(0x475569)))
+                                    .text_color(rgb(0xffffff))
+                                    .child(if staged { "−" } else { "+" })
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_file_stage(&action_path, staged);
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_git_file(path.clone(), staged);
+                        cx.notify();
+                    })),
+            );
+        }
+        list
+    }
+
     pub(super) fn git(&self, cx: &mut Context<Self>) -> gpui::Div {
         let (branch, entries) = match &self.git_status {
             Some(status) => (
@@ -123,128 +208,8 @@ impl DepPilotView {
             ),
             None => ("선택 없음".into(), "프로젝트를 선택하고 Scan하세요.".into()),
         };
-        let mut unstaged_files = div().flex().flex_col().gap_1();
-        for (index, file) in self.git_unstaged_files.iter().enumerate() {
-            let path = file.path.clone();
-            let action_path = path.clone();
-            let selected = !self.git_diff_staged
-                && self.selected_git_file.as_deref() == Some(file.path.as_str());
-            let status_color = match file.status {
-                'A' | '?' => rgb(0x22c55e),
-                'D' => rgb(0xef4444),
-                'R' => rgb(0xa78bfa),
-                _ => rgb(0xf59e0b),
-            };
-            unstaged_files = unstaged_files.child(
-                div()
-                    .id(("git-file", index))
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(selected, |style| style.bg(rgb(0x1e3a5f)))
-                    .hover(|style| style.bg(rgb(0x1e293b)))
-                    .child(file.path.clone())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_color(status_color)
-                                    .child(file.status.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .id(("git-stage-action", index))
-                                    .w(px(24.))
-                                    .h(px(24.))
-                                    .rounded_md()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .bg(rgb(0x334155))
-                                    .hover(|style| style.bg(rgb(0x475569)))
-                                    .text_color(rgb(0xffffff))
-                                    .child("+")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_file_stage(&action_path, false);
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_git_file(path.clone(), false);
-                        cx.notify();
-                    })),
-            );
-        }
-        let mut staged_files = div().flex().flex_col().gap_1();
-        for (index, file) in self.git_staged_files.iter().enumerate() {
-            let path = file.path.clone();
-            let action_path = path.clone();
-            let selected = self.git_diff_staged
-                && self.selected_git_file.as_deref() == Some(file.path.as_str());
-            let status_color = match file.status {
-                'A' => rgb(0x22c55e),
-                'D' => rgb(0xef4444),
-                'R' => rgb(0xa78bfa),
-                _ => rgb(0xf59e0b),
-            };
-            staged_files = staged_files.child(
-                div()
-                    .id(("git-staged-file", index))
-                    .flex()
-                    .justify_between()
-                    .items_center()
-                    .px_3()
-                    .py_2()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .when(selected, |style| style.bg(rgb(0x1e3a5f)))
-                    .hover(|style| style.bg(rgb(0x1e293b)))
-                    .child(file.path.clone())
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_color(status_color)
-                                    .child(file.status.to_string()),
-                            )
-                            .child(
-                                div()
-                                    .id(("git-unstage-action", index))
-                                    .w(px(24.))
-                                    .h(px(24.))
-                                    .rounded_md()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .bg(rgb(0x334155))
-                                    .hover(|style| style.bg(rgb(0x475569)))
-                                    .text_color(rgb(0xffffff))
-                                    .child("−")
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_file_stage(&action_path, true);
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_git_file(path.clone(), true);
-                        cx.notify();
-                    })),
-            );
-        }
+        let unstaged_files = self.git_file_list(&self.git_unstaged_files, false, cx);
+        let staged_files = self.git_file_list(&self.git_staged_files, true, cx);
         div()
             .flex()
             .flex_col()

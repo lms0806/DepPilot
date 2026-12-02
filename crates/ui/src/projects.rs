@@ -432,10 +432,7 @@ impl DepPilotView {
 }
 
 impl DepPilotView {
-    pub(super) fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let all_selected = !self.config.projects.is_empty()
-            && self.selected_projects.len() == self.config.projects.len()
-            && (0..self.config.projects.len()).all(|index| self.selected_projects.contains(&index));
+    fn project_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_2();
         for (index, project) in self.config.projects.iter().enumerate() {
             let selected = self.selected_projects.contains(&index);
@@ -443,17 +440,16 @@ impl DepPilotView {
                 || project.name.clone(),
                 |source| format!("{source}/{}", project.name),
             );
-            let bg = if selected {
-                rgb(0x1e3a5f)
-            } else {
-                rgb(0x1e293b)
-            };
             list = list.child(
                 div()
                     .id(index)
                     .p_3()
                     .rounded_md()
-                    .bg(bg)
+                    .bg(if selected {
+                        rgb(0x1e3a5f)
+                    } else {
+                        rgb(0x1e293b)
+                    })
                     .cursor_pointer()
                     .child(format!(
                         "{} {}",
@@ -474,85 +470,104 @@ impl DepPilotView {
                     })),
             );
         }
-        let mut validation_results = div().flex().flex_col().gap_3();
-        for (project_index, project) in self.validation_results.iter().enumerate() {
-            let collapsed = self
-                .collapsed_validation_projects
-                .contains(&project.project_path);
-            let toggle_path = project.project_path.clone();
-            let mut command_results = div().flex().flex_col().gap_2();
-            for (command_index, command) in project.commands.iter().enumerate() {
-                command_results = command_results.child(
-                    div()
-                        .id(("validation-command", project_index * 100 + command_index))
-                        .p_3()
-                        .rounded_md()
-                        .bg(if command.success {
-                            rgb(0x12352b)
-                        } else {
-                            rgb(0x4c1d1d)
-                        })
-                        .child(format!(
-                            "{} {}",
-                            if command.cancelled {
-                                "■"
-                            } else if command.success {
-                                "✓"
-                            } else {
-                                "✕"
-                            },
-                            command.label
-                        ))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(rgb(0x94a3b8))
-                                .child(command.command.clone()),
-                        )
-                        .when(!command.output.is_empty(), |content| {
-                            content.child(div().mt_2().text_sm().child(command.output.clone()))
-                        }),
-                );
-            }
-            if let Some(error) = &project.error {
-                command_results = command_results.child(
-                    div()
-                        .p_3()
-                        .rounded_md()
-                        .bg(rgb(0x4c1d1d))
-                        .child(error.clone()),
-                );
-            }
-            let mut project_result = div().flex().flex_col().gap_2().child(
+        list
+    }
+
+    fn validation_result_card(
+        &self,
+        project_index: usize,
+        project: &ProjectValidationResult,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let collapsed = self
+            .collapsed_validation_projects
+            .contains(&project.project_path);
+        let toggle_path = project.project_path.clone();
+        let mut command_results = div().flex().flex_col().gap_2();
+        for (command_index, command) in project.commands.iter().enumerate() {
+            command_results = command_results.child(
                 div()
-                    .id(("validation-project", project_index))
+                    .id(("validation-command", project_index * 100 + command_index))
                     .p_3()
                     .rounded_md()
-                    .bg(rgb(0x1e293b))
-                    .cursor_pointer()
-                    .flex()
-                    .justify_between()
-                    .items_center()
+                    .bg(if command.success {
+                        rgb(0x12352b)
+                    } else {
+                        rgb(0x4c1d1d)
+                    })
                     .child(format!(
-                        "{} {} · {}",
-                        if collapsed { "▶" } else { "▼" },
-                        project.project_name,
-                        if project.succeeded() {
-                            "성공"
+                        "{} {}",
+                        if command.cancelled {
+                            "■"
+                        } else if command.success {
+                            "✓"
                         } else {
-                            "실패"
-                        }
+                            "✕"
+                        },
+                        command.label
                     ))
-                    .child(format!("명령 {}개", project.commands.len()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.toggle_validation_result(&toggle_path);
-                        cx.notify();
-                    })),
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x94a3b8))
+                            .child(command.command.clone()),
+                    )
+                    .when(!command.output.is_empty(), |content| {
+                        content.child(div().mt_2().text_sm().child(command.output.clone()))
+                    }),
             );
-            if !collapsed {
-                project_result = project_result.child(command_results);
-            }
-            validation_results = validation_results.child(project_result);
+        }
+        if let Some(error) = &project.error {
+            command_results = command_results.child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x4c1d1d))
+                    .child(error.clone()),
+            );
+        }
+        let project_result = div().flex().flex_col().gap_2().child(
+            div()
+                .id(("validation-project", project_index))
+                .p_3()
+                .rounded_md()
+                .bg(rgb(0x1e293b))
+                .cursor_pointer()
+                .flex()
+                .justify_between()
+                .items_center()
+                .child(format!(
+                    "{} {} · {}",
+                    if collapsed { "▶" } else { "▼" },
+                    project.project_name,
+                    if project.succeeded() {
+                        "성공"
+                    } else {
+                        "실패"
+                    }
+                ))
+                .child(format!("명령 {}개", project.commands.len()))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.toggle_validation_result(&toggle_path);
+                    cx.notify();
+                })),
+        );
+        if collapsed {
+            project_result
+        } else {
+            project_result.child(command_results)
+        }
+    }
+
+    pub(super) fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let all_selected = !self.config.projects.is_empty()
+            && self.selected_projects.len() == self.config.projects.len()
+            && (0..self.config.projects.len()).all(|index| self.selected_projects.contains(&index));
+        let list = self.project_list(cx);
+        let mut validation_results = div().flex().flex_col().gap_3();
+        for (project_index, project) in self.validation_results.iter().enumerate() {
+            validation_results =
+                validation_results.child(self.validation_result_card(project_index, project, cx));
         }
         div()
             .flex()
