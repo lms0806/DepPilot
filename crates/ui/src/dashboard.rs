@@ -37,11 +37,12 @@ impl DepPilotView {
         let update_summary =
             summarize_updates(self.dependencies.iter().map(dependency_update_kind));
         let updates = update_summary.total;
-        let critical_vulnerabilities = self
-            .vulnerabilities
-            .iter()
-            .filter(|finding| finding.vulnerability.severity == Severity::Critical)
-            .count();
+        let severity_count = |severity| {
+            self.vulnerabilities
+                .iter()
+                .filter(|finding| finding.vulnerability.severity == severity)
+                .count()
+        };
         let guidance = if self.busy {
             self.status.clone()
         } else if self.security_checked {
@@ -66,35 +67,144 @@ impl DepPilotView {
             .last_scan_unix_seconds
             .map(format_unix_timestamp)
             .unwrap_or_else(|| "아직 검사하지 않음".into());
+        let inspection_state = if self.busy {
+            "검사 진행 중"
+        } else if self.security_checked {
+            "검사 완료"
+        } else {
+            "검사 전"
+        };
         div()
             .flex()
             .flex_col()
-            .gap_4()
-            .child(div().text_2xl().child("Dashboard"))
+            .gap_5()
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .gap_4()
-                    .child(card("등록 프로젝트", self.config.projects.len()))
-                    .child(card("의존성", self.dependencies.len()))
-                    .child(update_summary_card(
-                        updates,
-                        update_summary.major,
-                        update_summary.minor,
-                        update_summary.patch,
-                        update_summary.pre_release,
-                    ))
-                    .child(card("취약점", self.vulnerabilities.len()))
-                    .child(card("Critical 취약점", critical_vulnerabilities)),
+                    .justify_between()
+                    .items_center()
+                    .child(div().text_2xl().child("Dashboard"))
+                    .child(
+                        div()
+                            .px_3()
+                            .py_1()
+                            .rounded_md()
+                            .bg(if self.security_checked {
+                                rgb(0x14532d)
+                            } else {
+                                rgb(0x334155)
+                            })
+                            .text_sm()
+                            .child(inspection_state),
+                    ),
             )
-            .child(div().text_color(rgb(0x94a3b8)).child(guidance))
             .child(
                 div()
-                    .text_color(rgb(0x94a3b8))
-                    .child(format!("마지막 검사 시각: {last_scan}")),
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(section_title("프로젝트 현황"))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_4()
+                            .child(card("등록 프로젝트", self.config.projects.len()))
+                            .child(card("확인한 의존성", self.dependencies.len()))
+                            .child(update_summary_card(
+                                updates,
+                                update_summary.major,
+                                update_summary.minor,
+                                update_summary.patch,
+                                update_summary.pre_release,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(section_title("보안 현황"))
+                    .child(security_summary_card(
+                        self.vulnerabilities.len(),
+                        severity_count(Severity::Critical),
+                        severity_count(Severity::High),
+                        severity_count(Severity::Medium),
+                        severity_count(Severity::Low),
+                        self.request_failures.len(),
+                    )),
+            )
+            .child(
+                div()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(rgb(0x172033))
+                    .border_l_4()
+                    .border_color(rgb(0x3b82f6))
+                    .child(div().text_sm().text_color(rgb(0x93c5fd)).child("다음 작업"))
+                    .child(div().mt_2().child(guidance))
+                    .child(
+                        div()
+                            .mt_2()
+                            .text_sm()
+                            .text_color(rgb(0x94a3b8))
+                            .child(format!("마지막 검사: {last_scan}")),
+                    ),
             )
     }
+}
+
+pub(super) fn section_title(label: &'static str) -> gpui::Div {
+    div().text_lg().text_color(rgb(0xe2e8f0)).child(label)
+}
+
+pub(super) fn security_summary_card(
+    total: usize,
+    critical: usize,
+    high: usize,
+    medium: usize,
+    low: usize,
+    failures: usize,
+) -> gpui::Div {
+    div()
+        .p_4()
+        .rounded_lg()
+        .bg(rgb(0x1e293b))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .items_center()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x94a3b8))
+                        .child("발견된 취약점"),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(if failures > 0 {
+                            rgb(0xfca5a5)
+                        } else {
+                            rgb(0x94a3b8)
+                        })
+                        .child(format!("요청 실패 {failures}건")),
+                ),
+        )
+        .child(div().text_2xl().mt_2().child(total.to_string()))
+        .child(
+            div()
+                .mt_3()
+                .flex()
+                .flex_wrap()
+                .gap_2()
+                .child(security_severity_badge(Severity::Critical, critical))
+                .child(security_severity_badge(Severity::High, high))
+                .child(security_severity_badge(Severity::Medium, medium))
+                .child(security_severity_badge(Severity::Low, low)),
+        )
 }
 
 pub(super) fn card(label: &str, value: usize) -> gpui::Div {
