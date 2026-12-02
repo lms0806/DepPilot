@@ -392,12 +392,6 @@ impl DepPilotView {
                         if selected { "☑" } else { "☐" },
                         project.name
                     ))
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x94a3b8))
-                            .child(project.path.display().to_string()),
-                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.selected_projects.remove(&index) {
                             if this.selected_project == Some(index) {
@@ -488,14 +482,7 @@ impl DepPilotView {
                     })),
             );
             if !collapsed {
-                project_result = project_result
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(rgb(0x94a3b8))
-                            .child(project.project_path.display().to_string()),
-                    )
-                    .child(command_results);
+                project_result = project_result.child(command_results);
             }
             validation_results = validation_results.child(project_result);
         }
