@@ -608,7 +608,7 @@ pub(super) fn execute_npm_updates(
             .iter()
             .filter(|update| update.ecosystem == Ecosystem::Npm)
             .filter(|update| (update.kind == DependencyKind::Development) == development)
-            .map(|update| format!("{}@{}", update.name, update.version))
+            .map(|update| npm::update_spec(&update.name, &update.version))
             .collect::<Vec<_>>();
         if packages.is_empty() {
             continue;

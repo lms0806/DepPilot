@@ -46,6 +46,10 @@ pub fn parse_manifest(path: &Path) -> Result<Vec<Dependency>, NpmError> {
     Ok(out)
 }
 
+pub fn update_spec(package_name: &str, version: &str) -> String {
+    format!("{package_name}@^{version}")
+}
+
 #[derive(Deserialize, Default)]
 struct PackageLock {
     #[serde(default)]
