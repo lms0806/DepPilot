@@ -7,6 +7,9 @@ license.workspace=true
 deppilot-ui={path="../ui"}
 gpui.workspace=true
 
+[build-dependencies]
+embed-resource = "3.0.12"
+
 [lints]
 workspace = true
 

@@ -1318,6 +1318,7 @@ name = "deppilot"
 version = "0.1.0"
 dependencies = [
  "deppilot-ui",
+ "embed-resource",
  "gpui",
 ]
 
