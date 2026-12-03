@@ -385,7 +385,7 @@ impl DepPilotView {
                             .border_l_4()
                             .border_color(rgb(0x3b82f6))
                             .text_color(rgb(0xe2e8f0))
-                            .child(format!("{root_name}")),
+                            .child(root_name.to_string()),
                     );
                 }
                 let collapsed = self.collapsed_dependency_projects.contains(&project_index);

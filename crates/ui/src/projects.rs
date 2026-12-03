@@ -452,7 +452,7 @@ impl DepPilotView {
                         .flex()
                         .justify_between()
                         .items_center()
-                        .child(format!("{root_name}"))
+                        .child(root_name.to_string())
                         .child(
                             div()
                                 .text_sm()
