@@ -360,6 +360,7 @@ impl DepPilotView {
 impl DepPilotView {
     fn dependency_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_1();
+        let mut previous_root: Option<String> = None;
         let mut previous_project = None;
         let mut previous_crate: Option<(usize, String)> = None;
         for (row_index, row) in self.dependencies.iter().enumerate() {
@@ -367,6 +368,26 @@ impl DepPilotView {
                 previous_project = Some(row.project_index);
                 previous_crate = None;
                 let project_index = row.project_index;
+                let root_name = self
+                    .config
+                    .projects
+                    .get(project_index)
+                    .map_or(row.project_name.as_str(), project_root_name);
+                if previous_root.as_deref() != Some(root_name) {
+                    previous_root = Some(root_name.to_owned());
+                    list = list.child(
+                        div()
+                            .mt_4()
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .bg(rgb(0x0f172a))
+                            .border_l_4()
+                            .border_color(rgb(0x3b82f6))
+                            .text_color(rgb(0xe2e8f0))
+                            .child(format!("{root_name}")),
+                    );
+                }
                 let collapsed = self.collapsed_dependency_projects.contains(&project_index);
                 let dependency_count = self
                     .dependencies
@@ -412,7 +433,8 @@ impl DepPilotView {
                 list = list.child(
                     div()
                         .id(("dependency-project", project_index))
-                        .mt_3()
+                        .ml_3()
+                        .mt_2()
                         .px_3()
                         .py_2()
                         .rounded_md()
@@ -424,7 +446,7 @@ impl DepPilotView {
                         .justify_between()
                         .items_center()
                         .child(format!(
-                            "{} 프로젝트 · {}",
+                            "{} {}",
                             if collapsed { "▶" } else { "▼" },
                             row.project_name
                         ))

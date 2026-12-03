@@ -429,15 +429,43 @@ impl DepPilotView {
 impl DepPilotView {
     fn project_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_2();
+        let mut previous_root: Option<&str> = None;
         for (index, project) in self.config.projects.iter().enumerate() {
+            let root_name = project_root_name(project);
+            if previous_root != Some(root_name) {
+                previous_root = Some(root_name);
+                let project_count = self
+                    .config
+                    .projects
+                    .iter()
+                    .filter(|candidate| project_root_name(candidate) == root_name)
+                    .count();
+                list = list.child(
+                    div()
+                        .mt_3()
+                        .px_3()
+                        .py_2()
+                        .rounded_md()
+                        .bg(rgb(0x0f172a))
+                        .border_l_4()
+                        .border_color(rgb(0x3b82f6))
+                        .flex()
+                        .justify_between()
+                        .items_center()
+                        .child(format!("{root_name}"))
+                        .child(
+                            div()
+                                .text_sm()
+                                .text_color(rgb(0x94a3b8))
+                                .child(format!("프로젝트 {project_count}개")),
+                        ),
+                );
+            }
             let selected = self.selected_projects.contains(&index);
-            let project_label = project.detected_from.as_ref().map_or_else(
-                || project.name.clone(),
-                |source| format!("{source}/{}", project.name),
-            );
             list = list.child(
                 div()
                     .id(index)
+                    .ml_3()
                     .p_3()
                     .rounded_md()
                     .bg(if selected {
@@ -449,7 +477,7 @@ impl DepPilotView {
                     .child(format!(
                         "{} {}",
                         if selected { "☑" } else { "☐" },
-                        project_label
+                        project.name
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.selected_projects.remove(&index) {

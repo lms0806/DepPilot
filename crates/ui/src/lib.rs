@@ -95,6 +95,13 @@ struct ValidationProgress {
     command_label: String,
 }
 
+fn project_root_name(project: &RegisteredProject) -> &str {
+    project
+        .detected_from
+        .as_deref()
+        .unwrap_or(project.name.as_str())
+}
+
 pub struct DepPilotView {
     page: Page,
     config: AppConfig,
