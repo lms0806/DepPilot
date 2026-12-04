@@ -190,7 +190,7 @@ impl DepPilotView {
         }
         self.upgrade_confirmation = true;
         self.status = format!(
-            "선택한 {}개 라이브러리를 latest로 변경합니다. 실행 승인이 필요합니다.",
+            "선택한 {}개 라이브러리를 확인된 최신 버전으로 변경합니다. 실행 승인이 필요합니다.",
             self.selected_dependencies.len()
         );
     }
@@ -216,7 +216,10 @@ impl DepPilotView {
         }
     }
     pub(super) fn execute_upgrade(&mut self, cx: &mut Context<Self>) {
-        let selected_rows = self
+        if self.busy {
+            return;
+        }
+        let mut indices = self
             .dependencies
             .iter()
             .filter(|row| {
@@ -227,30 +230,93 @@ impl DepPilotView {
                         &row.dependency.name,
                     ))
             })
-            .collect::<Vec<_>>();
-        let project_indices = selected_rows
-            .iter()
             .map(|row| row.project_index)
-            .collect::<HashSet<_>>();
-        if project_indices.len() != 1 {
-            self.status = "한 번에 한 프로젝트의 라이브러리만 업데이트할 수 있습니다".into();
-            self.upgrade_confirmation = false;
+            .collect::<Vec<_>>();
+        indices.sort_unstable();
+        indices.dedup();
+        if indices.is_empty() {
+            self.status = "업데이트할 라이브러리를 먼저 선택하세요".into();
             return;
         }
-        let Some(project_index) = project_indices.into_iter().next() else {
-            self.status = "업데이트할 라이브러리를 먼저 선택하세요".into();
-            self.upgrade_confirmation = false;
-            return;
-        };
+        let mut plans = Vec::new();
+        for index in indices {
+            let Some(plan) = self.prepare_project_upgrade(index) else {
+                if let Some(project) = self.config.projects.get(index) {
+                    self.status = format!("{}: {}", project.name, self.status);
+                }
+                return;
+            };
+            plans.push(plan);
+        }
+        self.busy = true;
+        self.upgrade_errors.clear();
+        self.upgrade_confirmation = false;
+        self.status = format!("프로젝트 {}개 업데이트 시작...", plans.len());
+        cx.spawn(async move |view, cx| {
+            let mut succeeded = Vec::new();
+            let mut errors = Vec::new();
+            for plan in plans {
+                let index = plan.index;
+                let project = plan.project.clone();
+                let name = project.name.clone();
+                let _ = view.update(cx, |this, cx| {
+                    this.status = format!("업데이트 중: {name}");
+                    cx.notify();
+                });
+                let task = cx.background_executor().spawn(async move {
+                    if let Some(manager) = &plan.manager {
+                        execute_npm_updates(manager, &plan.project.path, &plan.updates)?;
+                    }
+                    execute_cargo_updates(&plan.updates)
+                });
+                let result = task.await;
+                let _ = view.update(cx, |this, cx| {
+                    this.rescan_updated_project(index);
+                    cx.notify();
+                });
+                match result {
+                    Ok(()) => succeeded.push(project),
+                    Err(error) => errors.push(format!("{name}: {error}")),
+                }
+            }
+            let _ = view.update(cx, |this, cx| {
+                this.busy = false;
+                this.upgrade_errors = errors;
+                if succeeded.is_empty() {
+                    this.status = "업데이트에 실패했습니다. 아래 결과를 확인하세요.".into();
+                } else {
+                    this.start_project_validation(succeeded, cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn prepare_project_upgrade(&mut self, project_index: usize) -> Option<ProjectUpgradePlan> {
+        let selected_rows = self
+            .dependencies
+            .iter()
+            .filter(|row| {
+                row.project_index == project_index
+                    && self
+                        .selected_dependencies
+                        .contains(&dependency_selection_key(
+                            row.project_index,
+                            row.crate_name.as_deref(),
+                            &row.dependency.name,
+                        ))
+            })
+            .collect::<Vec<_>>();
         if selected_rows.iter().any(|row| row.latest.is_none()) {
             self.status = "먼저 최신 버전 + OSV 검사를 실행하세요".into();
             self.upgrade_confirmation = false;
-            return;
+            return None;
         }
         let Some(project) = self.config.projects.get(project_index).cloned() else {
             self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
             self.upgrade_confirmation = false;
-            return;
+            return None;
         };
         let project_path = project.path.clone();
         let selected = selected_rows
@@ -278,7 +344,7 @@ impl DepPilotView {
         } else {
             self.status = "package-lock.json 또는 pnpm-lock.yaml을 찾지 못했습니다".into();
             self.upgrade_confirmation = false;
-            return;
+            return None;
         };
         if selected
             .iter()
@@ -286,7 +352,7 @@ impl DepPilotView {
         {
             self.status = "Cargo.toml 경로를 확인할 수 없어 업데이트를 중단했습니다".into();
             self.upgrade_confirmation = false;
-            return;
+            return None;
         }
         let mut protected_paths = selected
             .iter()
@@ -318,42 +384,21 @@ impl DepPilotView {
                 self.status =
                     "업데이트할 manifest 또는 lock 파일에 기존 변경이 있어 중단했습니다".into();
                 self.upgrade_confirmation = false;
-                return;
+                return None;
             }
             Err(error) => {
                 self.status = format!("업데이트 대상 파일의 Git 상태 확인 실패: {error}");
                 self.upgrade_confirmation = false;
-                return;
+                return None;
             }
             Ok(false) => {}
         }
-        self.busy = true;
-        self.upgrade_confirmation = false;
-        self.status = "선택한 npm/Cargo 라이브러리를 업데이트 중...".into();
-        let manager = manager.map(str::to_owned);
-        let validation_project = project;
-        let task = cx.background_executor().spawn(async move {
-            if let Some(manager) = manager {
-                execute_npm_updates(&manager, &project_path, &selected)?;
-            }
-            execute_cargo_updates(&selected)?;
-            Ok::<RegisteredProject, String>(validation_project)
-        });
-        cx.spawn(async move |view, cx| {
-            let result = task.await;
-            let _ = view.update(cx, |this, cx| {
-                this.busy = false;
-                match result {
-                    Ok(project) => {
-                        this.rescan_updated_project(project_index);
-                        this.start_project_validation(vec![project], cx);
-                    }
-                    Err(error) => this.status = format!("업데이트 실패: {error}"),
-                }
-                cx.notify();
-            });
+        Some(ProjectUpgradePlan {
+            index: project_index,
+            project,
+            manager: manager.map(str::to_owned),
+            updates: selected,
         })
-        .detach();
     }
 }
 
@@ -608,9 +653,10 @@ impl DepPilotView {
             )
             .when(self.upgrade_confirmation, |content| content.child(
                 div().p_3().rounded_md().bg(rgb(0x4c2f16)).flex().justify_between().items_center()
-                    .child(format!("선택한 {}개 패키지를 latest로 업데이트합니다. package.json과 lockfile이 변경됩니다.", self.selected_dependencies.len()))
+                    .child(format!("선택한 {}개 패키지를 프로젝트별로 업데이트합니다. 각 프로젝트의 manifest와 lock 파일이 변경됩니다.", self.selected_dependencies.len()))
                     .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
             ))
+            .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(format!("업데이트 실패 · {error}"))))
             .child(list)
     }
 }

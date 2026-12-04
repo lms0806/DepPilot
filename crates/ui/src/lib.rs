@@ -71,6 +71,13 @@ struct SecurityFinding {
     vulnerability: Vulnerability,
 }
 
+struct ProjectUpgradePlan {
+    index: usize,
+    project: RegisteredProject,
+    manager: Option<String>,
+    updates: Vec<SelectedUpdate>,
+}
+
 #[derive(Clone)]
 struct RequestFailure {
     project_name: String,
@@ -129,6 +136,7 @@ pub struct DepPilotView {
     security_text_focus: gpui::FocusHandle,
     hide_up_to_date_dependencies: bool,
     upgrade_confirmation: bool,
+    upgrade_errors: Vec<String>,
     commit_input: Entity<CommitInput>,
     auto_check_generation: u64,
     validation_results: Vec<ProjectValidationResult>,
@@ -186,6 +194,7 @@ impl DepPilotView {
             security_text_focus: cx.focus_handle(),
             hide_up_to_date_dependencies: false,
             upgrade_confirmation: false,
+            upgrade_errors: Vec::new(),
             commit_input: cx.new(CommitInput::new),
             auto_check_generation: 0,
             validation_results: Vec::new(),
