@@ -1,6 +1,200 @@
 use super::*;
 
 impl DepPilotView {
+    fn selectable_description(
+        &self,
+        key: String,
+        text: String,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        use gpui::{ClipboardItem, HighlightStyle, MouseButton, StyledText};
+        let selection = self
+            .security_text_selection
+            .as_ref()
+            .filter(|(id, _, _)| id == &key)
+            .map(|(_, anchor, end)| (*anchor).min(*end)..(*anchor).max(*end));
+        let styled =
+            StyledText::new(text.clone()).with_highlights(selection.into_iter().map(|range| {
+                (
+                    range,
+                    HighlightStyle {
+                        background_color: Some(rgb(0x1d4ed8).into()),
+                        ..Default::default()
+                    },
+                )
+            }));
+        let down_layout = styled.layout().clone();
+        let move_layout = styled.layout().clone();
+        let down_key = key.clone();
+        let move_key = key.clone();
+        div()
+            .id(SharedString::from(format!("description-{key}")))
+            .track_focus(&self.security_text_focus)
+            .cursor_text()
+            .child(styled)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
+                    let index = down_layout
+                        .index_for_position(event.position)
+                        .unwrap_or_else(|index| index);
+                    this.security_text_selection = Some((down_key.clone(), index, index));
+                    this.security_text_dragging = true;
+                    window.focus(&this.security_text_focus);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(
+                cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
+                    if this.security_text_dragging
+                        && event.pressed_button == Some(MouseButton::Left)
+                        && let Some((id, _, end)) = &mut this.security_text_selection
+                        && id == &move_key
+                    {
+                        *end = move_layout
+                            .index_for_position(event.position)
+                            .unwrap_or_else(|index| index);
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.security_text_dragging = false),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, _| this.security_text_dragging = false),
+            )
+            .on_action(cx.listener(move |this, _: &commit_input::Copy, _, cx| {
+                if let Some((id, anchor, end)) = &this.security_text_selection
+                    && id == &key
+                    && let Some(selected) = text
+                        .get((*anchor).min(*end)..(*anchor).max(*end))
+                        .filter(|value| !value.is_empty())
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(selected.to_owned()));
+                }
+            }))
+    }
+    fn security_finding(&self, finding: &SecurityFinding, cx: &mut Context<Self>) -> gpui::Div {
+        let key = format!(
+            "{}:{:?}:{}:{}",
+            finding.project_name,
+            finding.crate_name,
+            finding.dependency_name,
+            finding.vulnerability.id
+        );
+        let expanded = self.expanded_vulnerabilities.contains(&key);
+        let toggle_key = key.clone();
+        let description_key = key.clone();
+        let mut card = div()
+            .flex()
+            .flex_col()
+            .rounded_md()
+            .bg(rgb(0x0f172a))
+            .border_l_4()
+            .border_color(severity_color(finding.vulnerability.severity))
+            .child(
+                div()
+                    .id(SharedString::from(key))
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x172033))
+                    .hover(|style| style.bg(rgb(0x1e293b)))
+                    .cursor_pointer()
+                    .child(
+                        div()
+                            .flex()
+                            .justify_between()
+                            .items_center()
+                            .gap_3()
+                            .child(format!(
+                                "{} {}",
+                                if expanded { "▼" } else { "▶" },
+                                finding.dependency_name
+                            ))
+                            .child(security_severity_badge(finding.vulnerability.severity, 1)),
+                    )
+                    .child(
+                        div()
+                            .mt_1()
+                            .text_sm()
+                            .text_color(rgb(0x94a3b8))
+                            .child(format!(
+                                "{} · {}",
+                                finding.vulnerability.id,
+                                if expanded {
+                                    "클릭하여 접기"
+                                } else {
+                                    "클릭하여 상세 보기"
+                                }
+                            )),
+                    )
+                    .child(
+                        div().mt_2().text_sm().child(
+                            finding
+                                .vulnerability
+                                .summary
+                                .clone()
+                                .unwrap_or_else(|| "설명 없음".into()),
+                        ),
+                    )
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if !this.expanded_vulnerabilities.remove(&toggle_key) {
+                            this.expanded_vulnerabilities.insert(toggle_key.clone());
+                        }
+                        cx.notify();
+                    })),
+            );
+        if expanded {
+            let vulnerability = &finding.vulnerability;
+            let affected = if vulnerability.affected_versions.is_empty() {
+                "제공된 영향 범위 정보 없음".to_owned()
+            } else {
+                vulnerability.affected_versions.join(", ")
+            };
+            card =
+                card.child(security_finding_card(finding, cx))
+                    .child(
+                        div()
+                            .ml_3()
+                            .mr_3()
+                            .p_3()
+                            .rounded_md()
+                            .bg(rgb(0x1e293b))
+                            .text_sm()
+                            .child(format!("영향받는 버전: {affected}")),
+                    )
+                    .child(
+                        div()
+                            .m_3()
+                            .p_3()
+                            .rounded_md()
+                            .bg(rgb(0x172033))
+                            .text_sm()
+                            .child(div().mb_2().text_color(rgb(0x94a3b8)).child("상세 설명"))
+                            .child(
+                                self.selectable_description(
+                                    description_key,
+                                    vulnerability.details.clone().unwrap_or_else(|| {
+                                        "추가 설명이 제공되지 않았습니다.".into()
+                                    }),
+                                    cx,
+                                ),
+                            ),
+                    );
+            if vulnerability.fixed_versions.is_empty() {
+                card = card.child(
+                    div()
+                        .ml_3()
+                        .text_sm()
+                        .child("수정 버전 정보가 제공되지 않았습니다. 보안 권고를 확인하세요."),
+                );
+            }
+        }
+        card
+    }
     pub(super) fn security(&self, cx: &mut Context<Self>) -> gpui::Div {
         let severity_count = |severity| {
             self.vulnerabilities
@@ -91,7 +285,7 @@ impl DepPilotView {
             );
             if !collapsed {
                 for finding in project_findings {
-                    project_group = project_group.child(security_finding_card(finding, cx));
+                    project_group = project_group.child(self.security_finding(finding, cx));
                 }
             }
             findings = findings.child(project_group);
@@ -212,8 +406,8 @@ pub(super) fn security_finding_card(
 ) -> gpui::Div {
     let vulnerability = &finding.vulnerability;
     let location = finding.crate_name.as_ref().map_or_else(
-        || finding.dependency_name.clone(),
-        |crate_name| format!("{crate_name} · {}", finding.dependency_name),
+        || finding.project_name.clone(),
+        |crate_name| format!("{} / {crate_name}", finding.project_name),
     );
     let aliases = if vulnerability.aliases.is_empty() {
         "별칭 없음".to_owned()
@@ -223,37 +417,36 @@ pub(super) fn security_finding_card(
     let mut card = div()
         .p_3()
         .rounded_md()
-        .bg(rgb(0x3f1d2e))
+        .bg(rgb(0x0f172a))
         .child(
             div()
                 .flex()
                 .justify_between()
                 .items_center()
-                .child(location)
-                .child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(severity_color(vulnerability.severity))
-                        .child(severity_label(vulnerability.severity)),
-                ),
+                .text_sm()
+                .text_color(rgb(0x94a3b8))
+                .child(format!("프로젝트 · {location}")),
         )
-        .child(div().mt_2().child(vulnerability.id.clone()))
         .child(
-            div().text_sm().child(
-                vulnerability
-                    .summary
-                    .clone()
-                    .unwrap_or_else(|| "설명 없음".into()),
-            ),
-        )
-        .child(div().mt_2().text_sm().child(format!("별칭: {aliases}")));
+            div()
+                .mt_2()
+                .text_sm()
+                .child(format!("관련 식별자: {aliases}")),
+        );
     if !vulnerability.fixed_versions.is_empty() {
-        card = card.child(div().text_sm().child(format!(
-            "수정 버전: {}",
-            vulnerability.fixed_versions.join(", ")
-        )));
+        card = card.child(
+            div()
+                .mt_2()
+                .p_3()
+                .rounded_md()
+                .bg(rgb(0x12352b))
+                .text_color(rgb(0x86efac))
+                .text_sm()
+                .child(format!(
+                    "수정 버전: {}",
+                    vulnerability.fixed_versions.join(", ")
+                )),
+        );
     }
     if let Some(url) = vulnerability
         .advisory_url
@@ -271,7 +464,7 @@ pub(super) fn security_finding_card(
                 .text_sm()
                 .text_color(rgb(0x60a5fa))
                 .cursor_pointer()
-                .child(format!("공지 열기: {url}"))
+                .child("보안 권고 원문 보기 ↗")
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open_url))),
         );
     } else {

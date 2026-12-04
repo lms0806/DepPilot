@@ -97,6 +97,13 @@ pub fn parse_npm(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
                             .and_then(Value::as_str)
                             .map(str::to_owned),
                         fixed_versions: Vec::new(),
+                        details: None,
+                        affected_versions: advisory
+                            .get("range")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned)
+                            .into_iter()
+                            .collect(),
                     },
                 });
                 added = true;
@@ -118,6 +125,13 @@ pub fn parse_npm(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
                     severity: fallback_severity,
                     advisory_url: None,
                     fixed_versions: Vec::new(),
+                    details: None,
+                    affected_versions: entry
+                        .get("range")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .into_iter()
+                        .collect(),
                 },
             });
         }
@@ -192,6 +206,11 @@ fn cargo_finding(entry: &Value, warning_kind: Option<&str>) -> Option<AuditFindi
                 .and_then(Value::as_str)
                 .map(str::to_owned),
             fixed_versions,
+            details: advisory
+                .get("description")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            affected_versions: Vec::new(),
         },
     })
 }

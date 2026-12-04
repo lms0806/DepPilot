@@ -44,6 +44,9 @@ struct OsvVuln {
     #[serde(default)]
     aliases: Vec<String>,
     summary: Option<String>,
+    details: Option<String>,
+    #[serde(default)]
+    affected: Vec<serde_json::Value>,
     references: Option<Vec<Reference>>,
     #[serde(default)]
     severity: Vec<OsvSeverity>,
@@ -187,6 +190,55 @@ fn vulnerability_severity(vulnerability: &OsvVuln) -> Severity {
 
 fn into_vulnerability(vulnerability: OsvVuln) -> Vulnerability {
     let severity = vulnerability_severity(&vulnerability);
+    let mut fixed_versions = Vec::new();
+    let mut affected_versions = Vec::new();
+    for affected in &vulnerability.affected {
+        if let Some(versions) = affected
+            .get("versions")
+            .and_then(serde_json::Value::as_array)
+        {
+            affected_versions.extend(
+                versions
+                    .iter()
+                    .filter_map(serde_json::Value::as_str)
+                    .map(str::to_owned),
+            );
+        }
+        for range in affected
+            .get("ranges")
+            .and_then(serde_json::Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let mut introduced = "0";
+            let mut open_range = false;
+            for event in range
+                .get("events")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                if let Some(start) = event.get("introduced").and_then(serde_json::Value::as_str) {
+                    introduced = start;
+                    open_range = true;
+                }
+                for (field, operator) in [("fixed", "<"), ("last_affected", "<="), ("limit", "<")] {
+                    if let Some(end) = event.get(field).and_then(serde_json::Value::as_str) {
+                        affected_versions.push(format!(">= {introduced}, {operator} {end}"));
+                        open_range = false;
+                        if field == "fixed" {
+                            fixed_versions.push(end.to_owned());
+                        }
+                    }
+                }
+            }
+            if open_range {
+                affected_versions.push(format!(">= {introduced} (상한 정보 없음)"));
+            }
+        }
+    }
+    fixed_versions.sort();
+    fixed_versions.dedup();
     Vulnerability {
         id: vulnerability.id,
         aliases: vulnerability.aliases,
@@ -196,7 +248,9 @@ fn into_vulnerability(vulnerability: OsvVuln) -> Vulnerability {
             .references
             .and_then(|mut references| references.pop())
             .map(|reference| reference.url),
-        fixed_versions: vec![],
+        fixed_versions,
+        details: vulnerability.details,
+        affected_versions,
     }
 }
 impl OsvClient {
