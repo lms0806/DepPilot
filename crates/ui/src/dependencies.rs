@@ -1,4 +1,5 @@
 use super::*;
+use deppilot_integrations::transaction;
 use std::process::Command;
 
 impl DepPilotView {
@@ -252,10 +253,20 @@ impl DepPilotView {
         self.upgrade_errors.clear();
         self.upgrade_confirmation = false;
         self.status = format!("프로젝트 {}개 업데이트 시작...", plans.len());
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.validation_cancel = Some(Arc::clone(&cancel));
+        self.validation_progress = Some(ValidationProgress {
+            project_name: "업데이트 트랜잭션".into(),
+            command_label: "업데이트 및 검증".into(),
+        });
         cx.spawn(async move |view, cx| {
             let mut succeeded = Vec::new();
             let mut errors = Vec::new();
+            let mut validation_results = Vec::new();
             for plan in plans {
+                if cancel.load(Ordering::Relaxed) {
+                    break;
+                }
                 let index = plan.index;
                 let project = plan.project.clone();
                 let name = project.name.clone();
@@ -263,13 +274,55 @@ impl DepPilotView {
                     this.status = format!("업데이트 중: {name}");
                     cx.notify();
                 });
+                let command_cancel = Arc::clone(&cancel);
                 let task = cx.background_executor().spawn(async move {
-                    if let Some(manager) = &plan.manager {
-                        execute_npm_updates(manager, &plan.project.path, &plan.updates)?;
+                    let mut validation_result = ProjectValidationResult {
+                        project_name: plan.project.name.clone(),
+                        project_path: plan.project.path.clone(),
+                        commands: Vec::new(),
+                        error: None,
+                    };
+                    let result = transaction::run(&plan.protected_paths, || {
+                        if command_cancel.load(Ordering::Relaxed) {
+                            return Err("업데이트를 중단했습니다".into());
+                        }
+                        if let Some(manager) = &plan.manager {
+                            execute_npm_updates(manager, &plan.project.path, &plan.updates)?;
+                        }
+                        execute_cargo_updates(&plan.updates)?;
+                        let commands = validation::detect_commands(&plan.project.path)
+                            .map_err(|error| error.to_string())?;
+                        if commands.is_empty() {
+                            return Err("실행 가능한 검증 명령이 없습니다".into());
+                        }
+                        for command in commands {
+                            if command_cancel.load(Ordering::Relaxed) {
+                                return Err("업데이트 검증을 중단했습니다".into());
+                            }
+                            let checked = validation::run_command(
+                                &plan.project.path,
+                                &command,
+                                &command_cancel,
+                            )
+                            .map_err(|error| error.to_string())?;
+                            let success = checked.success;
+                            validation_result.commands.push(checked);
+                            if !success {
+                                return Err(format!("{} 검증 실패 또는 취소", command.label));
+                            }
+                        }
+                        if command_cancel.load(Ordering::Relaxed) {
+                            return Err("업데이트 검증을 중단했습니다".into());
+                        }
+                        Ok(())
+                    });
+                    if let Err(error) = &result {
+                        validation_result.error = Some(error.clone());
                     }
-                    execute_cargo_updates(&plan.updates)
+                    (result, validation_result)
                 });
-                let result = task.await;
+                let (result, validation_result) = task.await;
+                validation_results.push(validation_result);
                 let _ = view.update(cx, |this, cx| {
                     this.rescan_updated_project(index);
                     cx.notify();
@@ -282,11 +335,19 @@ impl DepPilotView {
             let _ = view.update(cx, |this, cx| {
                 this.busy = false;
                 this.upgrade_errors = errors;
-                if succeeded.is_empty() {
-                    this.status = "업데이트에 실패했습니다. 아래 결과를 확인하세요.".into();
-                } else {
-                    this.start_project_validation(succeeded, cx);
-                }
+                this.validation_results = validation_results;
+                this.validation_cancel = None;
+                this.validation_progress = None;
+                this.status = format!(
+                    "업데이트·검증 완료: 성공 {}개, 실패 {}개{}",
+                    succeeded.len(),
+                    this.upgrade_errors.len(),
+                    if cancel.load(Ordering::Relaxed) {
+                        " · 중단 요청됨"
+                    } else {
+                        ""
+                    }
+                );
                 cx.notify();
             });
         })
@@ -360,6 +421,7 @@ impl DepPilotView {
             .collect::<Vec<_>>();
         if has_npm_updates {
             protected_paths.push(project_path.join("package.json"));
+            protected_paths.push(project_path.join("npm-shrinkwrap.json"));
             if let Some(manager) = manager {
                 protected_paths.push(project_path.join(if manager == "pnpm" {
                     "pnpm-lock.yaml"
@@ -372,10 +434,7 @@ impl DepPilotView {
             .iter()
             .any(|update| update.ecosystem == Ecosystem::Cargo)
         {
-            let cargo_lock = project_path.join("Cargo.lock");
-            if cargo_lock.exists() {
-                protected_paths.push(cargo_lock);
-            }
+            protected_paths.push(project_path.join("Cargo.lock"));
         }
         protected_paths.sort();
         protected_paths.dedup();
@@ -398,6 +457,7 @@ impl DepPilotView {
             project,
             manager: manager.map(str::to_owned),
             updates: selected,
+            protected_paths,
         })
     }
 }
@@ -653,7 +713,7 @@ impl DepPilotView {
             )
             .when(self.upgrade_confirmation, |content| content.child(
                 div().p_3().rounded_md().bg(rgb(0x4c2f16)).flex().justify_between().items_center()
-                    .child(format!("선택한 {}개 패키지를 프로젝트별로 업데이트합니다. 각 프로젝트의 manifest와 lock 파일이 변경됩니다.", self.selected_dependencies.len()))
+                    .child(format!("선택한 {}개 패키지를 프로젝트별로 업데이트하고 검증합니다. 실패·취소 시 manifest와 lock 파일을 복원합니다. 빌드 산출물과 스크립트 부수 효과는 복원하지 않습니다.", self.selected_dependencies.len()))
                     .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
             ))
             .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(format!("업데이트 실패 · {error}"))))

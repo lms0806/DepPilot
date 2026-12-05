@@ -31,6 +31,13 @@ cargo run -p deppilot
 
 ## 검증
 
+선택 항목 업데이트는 프로젝트별로 manifest/lock 파일을 백업한 뒤 업데이트와 검증을 실행합니다.
+Cargo는 check/test/clippy, Node는 존재하는 build/test/lint 스크립트를 실행하며,
+명령 실패·검증 취소·검증 명령 부재 시 해당 프로젝트의 파일을 복원합니다.
+다른 프로젝트의 성공한 업데이트는 유지합니다. 빌드 산출물, node_modules, 스크립트의
+외부 부수 효과와 앱 강제 종료는 복원 대상이 아닙니다. 업데이트 명령 실행 중 중단 요청은
+명령이 종료된 뒤 처리됩니다. 검증 결과는 Projects에서 확인할 수 있습니다.
+
 ```powershell
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings

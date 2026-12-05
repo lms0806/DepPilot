@@ -76,6 +76,7 @@ struct ProjectUpgradePlan {
     project: RegisteredProject,
     manager: Option<String>,
     updates: Vec<SelectedUpdate>,
+    protected_paths: Vec<PathBuf>,
 }
 
 #[derive(Clone)]
