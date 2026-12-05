@@ -1,0 +1,320 @@
+use crate::{
+    models::{DependencyRow, ProjectUpgradePlan, SelectedUpdate},
+    validation::ValidationRunner,
+};
+use deppilot_core::{DependencyKind, Ecosystem, git, process::hidden_command};
+use deppilot_integrations::{npm, transaction, validation::ProjectValidationResult};
+use deppilot_storage::config::RegisteredProject;
+use std::{
+    fs,
+    path::Path,
+    process::Command,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+pub struct UpdatePlanner;
+impl UpdatePlanner {
+    pub fn from_rows<'a>(
+        index: usize,
+        project: RegisteredProject,
+        rows: impl IntoIterator<Item = &'a DependencyRow>,
+    ) -> Result<ProjectUpgradePlan, String> {
+        let selected = rows
+            .into_iter()
+            .map(|row| {
+                let version = row
+                    .latest
+                    .as_ref()
+                    .ok_or_else(|| "먼저 최신 버전 + OSV 검사를 실행하세요".to_owned())?;
+                Ok(SelectedUpdate {
+                    name: row.dependency.name.clone(),
+                    version: version.clone(),
+                    kind: row.dependency.kind,
+                    ecosystem: row.dependency.ecosystem,
+                    manifest_path: row.manifest_path.clone(),
+                    cargo_workspace: row.cargo_workspace,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        Self::prepare(index, project, selected)
+    }
+
+    pub fn prepare(
+        index: usize,
+        project: RegisteredProject,
+        selected: Vec<SelectedUpdate>,
+    ) -> Result<ProjectUpgradePlan, String> {
+        if selected.is_empty() {
+            return Err("업데이트할 라이브러리를 먼저 선택하세요".into());
+        }
+        let project_path = project.path.clone();
+
+        let has_npm_updates = selected
+            .iter()
+            .any(|update| update.ecosystem == Ecosystem::Npm);
+        let manager = if !has_npm_updates {
+            None
+        } else if project_path.join("pnpm-lock.yaml").exists() {
+            Some("pnpm")
+        } else if project_path.join("package-lock.json").exists() {
+            Some("npm")
+        } else {
+            return Err("package-lock.json 또는 pnpm-lock.yaml을 찾지 못했습니다".into());
+        };
+        if selected
+            .iter()
+            .any(|update| update.ecosystem == Ecosystem::Cargo && update.manifest_path.is_none())
+        {
+            return Err("Cargo.toml 경로를 확인할 수 없어 업데이트를 중단했습니다".into());
+        }
+        let mut protected_paths = selected
+            .iter()
+            .filter_map(|update| update.manifest_path.clone())
+            .collect::<Vec<_>>();
+        if has_npm_updates {
+            protected_paths.push(project_path.join("package.json"));
+            protected_paths.push(project_path.join("npm-shrinkwrap.json"));
+            if let Some(manager) = manager {
+                protected_paths.push(project_path.join(if manager == "pnpm" {
+                    "pnpm-lock.yaml"
+                } else {
+                    "package-lock.json"
+                }));
+            }
+        }
+        if selected
+            .iter()
+            .any(|update| update.ecosystem == Ecosystem::Cargo)
+        {
+            protected_paths.push(project_path.join("Cargo.lock"));
+        }
+        protected_paths.sort();
+        protected_paths.dedup();
+        match git::paths_have_changes(&project_path, &protected_paths) {
+            Ok(true) => {
+                return Err(
+                    "업데이트할 manifest 또는 lock 파일에 기존 변경이 있어 중단했습니다".into(),
+                );
+            }
+            Err(error) => {
+                return Err(format!("업데이트 대상 파일의 Git 상태 확인 실패: {error}"));
+            }
+            Ok(false) => {}
+        }
+        Ok(ProjectUpgradePlan {
+            index,
+            project,
+            manager: manager.map(str::to_owned),
+            updates: selected,
+            protected_paths,
+        })
+    }
+}
+
+/// Runs the whole project transaction, including validation, outside the UI.
+pub struct UpdateExecutor;
+impl UpdateExecutor {
+    pub fn execute(
+        plan: &ProjectUpgradePlan,
+        cancel: &Arc<AtomicBool>,
+        progress: impl FnMut(&str),
+    ) -> ProjectValidationResult {
+        Self::execute_with(
+            plan,
+            cancel,
+            |plan| {
+                if let Some(manager) = &plan.manager {
+                    execute_npm_updates(manager, &plan.project.path, &plan.updates)?;
+                }
+                execute_cargo_updates(&plan.updates)
+            },
+            || {
+                ValidationRunner::run(
+                    &plan.project.name,
+                    &plan.project.path,
+                    cancel,
+                    true,
+                    progress,
+                )
+            },
+        )
+    }
+
+    /// Injectable operation boundaries allow transaction tests without running package managers.
+    pub fn execute_with(
+        plan: &ProjectUpgradePlan,
+        cancel: &Arc<AtomicBool>,
+        update: impl FnOnce(&ProjectUpgradePlan) -> Result<(), String>,
+        validate: impl FnOnce() -> ProjectValidationResult,
+    ) -> ProjectValidationResult {
+        let mut validation = ProjectValidationResult {
+            project_name: plan.project.name.clone(),
+            project_path: plan.project.path.clone(),
+            commands: Vec::new(),
+            error: None,
+        };
+        let outcome = transaction::run(&plan.protected_paths, || {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("업데이트를 중단했습니다".into());
+            }
+            update(plan)?;
+            if cancel.load(Ordering::Relaxed) {
+                return Err("업데이트를 중단했습니다".into());
+            }
+            validation = validate();
+            if cancel.load(Ordering::Relaxed) {
+                return Err("업데이트 검증을 중단했습니다".into());
+            }
+            if !validation.succeeded() {
+                return Err(validation
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "업데이트 검증 실패 또는 취소".into()));
+            }
+            Ok(())
+        });
+        if let Err(error) = outcome {
+            validation.error = Some(error);
+        }
+        validation
+    }
+}
+
+fn execute_npm_updates(
+    manager: &str,
+    project_path: &Path,
+    updates: &[SelectedUpdate],
+) -> Result<(), String> {
+    let executable = if cfg!(windows) {
+        format!("{manager}.cmd")
+    } else {
+        manager.to_owned()
+    };
+    for development in [false, true] {
+        let packages = updates
+            .iter()
+            .filter(|update| update.ecosystem == Ecosystem::Npm)
+            .filter(|update| (update.kind == DependencyKind::Development) == development)
+            .map(|update| npm::update_spec(&update.name, &update.version))
+            .collect::<Vec<_>>();
+        if packages.is_empty() {
+            continue;
+        }
+        let mut command = hidden_command(&executable);
+        command.current_dir(project_path);
+        command.arg(if manager == "pnpm" { "add" } else { "install" });
+        if development {
+            command.arg("-D");
+        }
+        command.args(&packages);
+        run_update_command(command, &format!("{manager} {}", packages.join(" ")))?;
+    }
+    Ok(())
+}
+
+fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
+    for update in updates
+        .iter()
+        .filter(|update| update.ecosystem == Ecosystem::Cargo)
+    {
+        let Some(manifest_path) = &update.manifest_path else {
+            return Err(format!("{}의 Cargo.toml 경로가 없습니다", update.name));
+        };
+        let package = format!("{}@{}", update.name, update.version);
+        if update.cargo_workspace {
+            update_workspace_dependency(manifest_path, &update.name, &update.version)?;
+            let mut command = hidden_command("cargo");
+            command
+                .arg("update")
+                .arg("-p")
+                .arg(&update.name)
+                .arg("--precise")
+                .arg(&update.version)
+                .arg("--manifest-path")
+                .arg(manifest_path);
+            run_update_command(command, &format!("cargo update -p {}", update.name))?;
+            continue;
+        }
+        let mut command = hidden_command("cargo");
+        command
+            .arg("add")
+            .arg(&package)
+            .arg("--manifest-path")
+            .arg(manifest_path);
+        match update.kind {
+            DependencyKind::Direct => {}
+            DependencyKind::Development => {
+                command.arg("--dev");
+            }
+            DependencyKind::Build => {
+                command.arg("--build");
+            }
+            DependencyKind::Transitive => {
+                return Err(format!(
+                    "전이 의존성 {}은 직접 업데이트할 수 없습니다",
+                    update.name
+                ));
+            }
+        }
+        run_update_command(command, &format!("cargo add {package}"))?;
+    }
+    Ok(())
+}
+
+fn update_workspace_dependency(
+    manifest_path: &Path,
+    dependency_name: &str,
+    version: &str,
+) -> Result<(), String> {
+    use toml_edit::{DocumentMut, Item, Value};
+
+    let source = fs::read_to_string(manifest_path)
+        .map_err(|error| format!("{} 읽기 실패: {error}", manifest_path.display()))?;
+    let mut document = source
+        .parse::<DocumentMut>()
+        .map_err(|error| format!("{} 파싱 실패: {error}", manifest_path.display()))?;
+    let dependency = document
+        .get_mut("workspace")
+        .and_then(Item::as_table_mut)
+        .and_then(|workspace| workspace.get_mut("dependencies"))
+        .and_then(Item::as_table_like_mut)
+        .and_then(|dependencies| dependencies.get_mut(dependency_name))
+        .ok_or_else(|| {
+            format!("[workspace.dependencies]에서 {dependency_name}을 찾지 못했습니다")
+        })?;
+    match dependency {
+        Item::Value(Value::String(_)) => {
+            *dependency = toml_edit::value(version);
+        }
+        Item::Value(Value::InlineTable(table)) => {
+            table.insert("version", Value::from(version));
+        }
+        Item::Table(table) => {
+            table["version"] = toml_edit::value(version);
+        }
+        _ => {
+            return Err(format!(
+                "{dependency_name}의 workspace 의존성 형식을 업데이트할 수 없습니다"
+            ));
+        }
+    }
+    fs::write(manifest_path, document.to_string())
+        .map_err(|error| format!("{} 저장 실패: {error}", manifest_path.display()))
+}
+
+fn run_update_command(mut command: Command, description: &str) -> Result<(), String> {
+    let output = command
+        .output()
+        .map_err(|error| format!("{description}: {error}"))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{description}: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ))
+    }
+}

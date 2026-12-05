@@ -215,78 +215,7 @@ impl DepPilotView {
         let Some(project) = self.config.projects.get(index) else {
             return (Vec::new(), Vec::new());
         };
-        let mut parsed = Vec::new();
-        let mut errors = Vec::new();
-        if project.path.join("package.json").exists() {
-            match npm::parse_manifest(&project.path.join("package.json")) {
-                Ok(mut dependencies) => {
-                    let package_lock = project.path.join("package-lock.json");
-                    if package_lock.exists() {
-                        if let Err(error) =
-                            npm::apply_lock_versions(&package_lock, &mut dependencies)
-                        {
-                            errors.push(format!("{}: package-lock.json: {error}", project.name));
-                        }
-                    } else if let Err(error) = npm::apply_pnpm_lock_versions(
-                        &project.path.join("pnpm-lock.yaml"),
-                        &mut dependencies,
-                    ) {
-                        errors.push(format!("{}: pnpm-lock.yaml: {error}", project.name));
-                    }
-                    parsed.extend(
-                        dependencies
-                            .into_iter()
-                            .map(|dependency| (None, None, false, dependency)),
-                    );
-                }
-                Err(error) => errors.push(format!("{}: package.json: {error}", project.name)),
-            }
-        }
-        if project.path.join("Cargo.toml").exists() && project.path.join("Cargo.lock").exists() {
-            match cargo::parse_workspace(&project.path) {
-                Ok(workspace_crates) => {
-                    for workspace_crate in workspace_crates {
-                        let crate_name = workspace_crate.name;
-                        let manifest_path = workspace_crate.manifest_path;
-                        let cargo_workspace = workspace_crate.is_workspace;
-                        let mut dependencies = workspace_crate.dependencies;
-                        if let Err(error) = cargo::apply_lock_versions(
-                            &project.path.join("Cargo.lock"),
-                            &mut dependencies,
-                        ) {
-                            errors.push(format!(
-                                "{} / {}: Cargo.lock: {error}",
-                                project.name, crate_name
-                            ));
-                        }
-                        parsed.extend(dependencies.into_iter().map(|dependency| {
-                            (
-                                Some(crate_name.clone()),
-                                Some(manifest_path.clone()),
-                                cargo_workspace,
-                                dependency,
-                            )
-                        }));
-                    }
-                }
-                Err(error) => errors.push(format!("{}: Cargo workspace: {error}", project.name)),
-            }
-        }
-        let rows = parsed
-            .into_iter()
-            .map(
-                |(crate_name, manifest_path, cargo_workspace, dependency)| DependencyRow {
-                    project_index: index,
-                    project_name: project.name.clone(),
-                    crate_name,
-                    manifest_path,
-                    cargo_workspace,
-                    dependency,
-                    latest: None,
-                },
-            )
-            .collect();
-        (rows, errors)
+        scan::project_dependencies(index, project)
     }
     pub(super) fn validate_selected_projects(&mut self, cx: &mut Context<Self>) {
         if self.busy {
@@ -321,70 +250,23 @@ impl DepPilotView {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let commands = match validation::detect_commands(&project.path) {
-                    Ok(commands) => commands,
-                    Err(error) => {
-                        results.push(ProjectValidationResult {
-                            project_name: project.name,
-                            project_path: project.path,
-                            commands: Vec::new(),
-                            error: Some(error.to_string()),
-                        });
-                        continue;
-                    }
-                };
-                if commands.is_empty() {
-                    results.push(ProjectValidationResult {
-                        project_name: project.name,
-                        project_path: project.path,
-                        commands: Vec::new(),
-                        error: Some("실행 가능한 build/test/lint 명령을 찾지 못했습니다".into()),
-                    });
-                    continue;
-                }
-                let mut command_results = Vec::new();
-                let mut project_error = None;
-                for command in commands {
-                    if cancel.load(Ordering::Relaxed) {
-                        break;
-                    }
-                    let progress = ValidationProgress {
-                        project_name: project.name.clone(),
-                        command_label: command.label.clone(),
-                    };
-                    let _ = view.update(cx, |this, cx| {
-                        this.status = format!(
-                            "검증 실행 중: {} · {}",
-                            progress.project_name, progress.command_label
-                        );
-                        this.validation_progress = Some(progress);
-                        cx.notify();
-                    });
-                    let project_path = project.path.clone();
-                    let command_cancel = Arc::clone(&cancel);
-                    let task = executor.spawn(async move {
-                        validation::run_command(&project_path, &command, &command_cancel)
-                    });
-                    match task.await {
-                        Ok(result) => {
-                            let was_cancelled = result.cancelled;
-                            command_results.push(result);
-                            if was_cancelled {
-                                break;
-                            }
-                        }
-                        Err(error) => {
-                            project_error = Some(error.to_string());
-                            break;
-                        }
-                    }
-                }
-                results.push(ProjectValidationResult {
-                    project_name: project.name,
-                    project_path: project.path,
-                    commands: command_results,
-                    error: project_error,
+                let (progress_tx, progress_rx) = mpsc::channel();
+                let _ = view.update(cx, |this, cx| {
+                    this.track_validation_progress(project.name.clone(), progress_rx, cx);
                 });
+                let command_cancel = Arc::clone(&cancel);
+                let task = executor.spawn(async move {
+                    ValidationRunner::run(
+                        &project.name,
+                        &project.path,
+                        &command_cancel,
+                        false,
+                        |label| {
+                            let _ = progress_tx.send(label.to_owned());
+                        },
+                    )
+                });
+                results.push(task.await);
             }
             let was_cancelled = cancel.load(Ordering::Relaxed);
             let _ = view.update(cx, |this, cx| {
@@ -408,6 +290,40 @@ impl DepPilotView {
                 };
                 cx.notify();
             });
+        })
+        .detach();
+    }
+    /// Bridge service progress into GPUI; service code has no dependency on the UI runtime.
+    pub(super) fn track_validation_progress(
+        &self,
+        project_name: String,
+        receiver: Receiver<String>,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn(async move |view, cx| {
+            loop {
+                let mut latest = None;
+                loop {
+                    match receiver.try_recv() {
+                        Ok(label) => latest = Some(label),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => return,
+                    }
+                }
+                if let Some(command_label) = latest {
+                    let _ = view.update(cx, |this, cx| {
+                        this.status = format!("검증 실행 중: {project_name} · {command_label}");
+                        this.validation_progress = Some(ValidationProgress {
+                            project_name: project_name.clone(),
+                            command_label,
+                        });
+                        cx.notify();
+                    });
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+            }
         })
         .detach();
     }

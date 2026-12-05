@@ -1,0 +1,17 @@
+[package]
+name = "deppilot-services"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+deppilot-core = { path = "../core" }
+deppilot-integrations = { path = "../integrations" }
+deppilot-storage = { path = "../storage" }
+toml_edit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

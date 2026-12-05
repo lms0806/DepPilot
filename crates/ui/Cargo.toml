@@ -5,11 +5,10 @@ edition.workspace=true
 license.workspace=true
 [dependencies]
 deppilot-core={path="../core"}
-deppilot-integrations={path="../integrations"}
+deppilot-services={path="../services"}
 deppilot-storage={path="../storage"}
 gpui.workspace=true
 unicode-segmentation.workspace=true
-toml_edit.workspace=true
 
 [lints]
 workspace = true

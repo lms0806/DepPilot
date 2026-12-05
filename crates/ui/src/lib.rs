@@ -1,16 +1,16 @@
 #![cfg_attr(test, allow(dead_code_pub_in_binary))]
 
 use deppilot_core::{
-    Dependency, DependencyKind, Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind,
-    Vulnerability, classify_update,
+    Ecosystem, ProjectScanner, ScanOptions, Severity, UpdateKind, classify_update,
     git::{self, ChangedFile, GitStatus},
-    process::hidden_command,
     summarize_updates,
 };
-use deppilot_integrations::{
-    audit, cargo, npm, osv,
-    registry::HttpRegistry,
-    validation::{self, ProjectValidationResult},
+use deppilot_services::{
+    models::{DependencyRow, ProjectUpgradePlan, RequestFailure, SecurityFinding},
+    scan,
+    security::SecurityScanService,
+    update::{UpdateExecutor, UpdatePlanner},
+    validation::{ProjectValidationResult, ValidationRunner},
 };
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
 use gpui::{
@@ -18,15 +18,13 @@ use gpui::{
     prelude::*, px, rgb,
 };
 use std::{
-    collections::{HashSet, VecDeque},
-    fs,
-    mem::take,
+    collections::HashSet,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex, PoisonError,
+        Arc,
         atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, TryRecvError},
     },
-    thread,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -51,50 +49,6 @@ enum Page {
     Security,
     Git,
     Settings,
-}
-#[derive(Clone)]
-struct DependencyRow {
-    project_index: usize,
-    project_name: String,
-    crate_name: Option<String>,
-    manifest_path: Option<PathBuf>,
-    cargo_workspace: bool,
-    dependency: Dependency,
-    latest: Option<String>,
-}
-
-#[derive(Clone)]
-struct SecurityFinding {
-    project_name: String,
-    crate_name: Option<String>,
-    dependency_name: String,
-    vulnerability: Vulnerability,
-}
-
-struct ProjectUpgradePlan {
-    index: usize,
-    project: RegisteredProject,
-    manager: Option<String>,
-    updates: Vec<SelectedUpdate>,
-    protected_paths: Vec<PathBuf>,
-}
-
-#[derive(Clone)]
-struct RequestFailure {
-    project_name: String,
-    crate_name: Option<String>,
-    dependency_name: String,
-    request: &'static str,
-    message: String,
-}
-
-struct SelectedUpdate {
-    name: String,
-    version: String,
-    kind: DependencyKind,
-    ecosystem: Ecosystem,
-    manifest_path: Option<PathBuf>,
-    cargo_workspace: bool,
 }
 
 #[derive(Clone)]

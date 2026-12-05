@@ -1,0 +1,48 @@
+use deppilot_core::{Dependency, DependencyKind, Ecosystem, Vulnerability};
+use deppilot_storage::config::RegisteredProject;
+use std::path::PathBuf;
+
+#[derive(Clone)]
+pub struct DependencyRow {
+    pub project_index: usize,
+    pub project_name: String,
+    pub crate_name: Option<String>,
+    pub manifest_path: Option<PathBuf>,
+    pub cargo_workspace: bool,
+    pub dependency: Dependency,
+    pub latest: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct SecurityFinding {
+    pub project_name: String,
+    pub crate_name: Option<String>,
+    pub dependency_name: String,
+    pub vulnerability: Vulnerability,
+}
+
+pub struct ProjectUpgradePlan {
+    pub index: usize,
+    pub project: RegisteredProject,
+    pub manager: Option<String>,
+    pub updates: Vec<SelectedUpdate>,
+    pub protected_paths: Vec<PathBuf>,
+}
+
+#[derive(Clone)]
+pub struct RequestFailure {
+    pub project_name: String,
+    pub crate_name: Option<String>,
+    pub dependency_name: String,
+    pub request: &'static str,
+    pub message: String,
+}
+
+pub struct SelectedUpdate {
+    pub name: String,
+    pub version: String,
+    pub kind: DependencyKind,
+    pub ecosystem: Ecosystem,
+    pub manifest_path: Option<PathBuf>,
+    pub cargo_workspace: bool,
+}

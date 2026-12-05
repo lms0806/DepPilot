@@ -1,6 +1,4 @@
 use super::*;
-use deppilot_integrations::transaction;
-use std::process::Command;
 
 impl DepPilotView {
     pub(super) fn check_network(&mut self, cx: &mut Context<Self>) {
@@ -17,152 +15,15 @@ impl DepPilotView {
             .iter()
             .filter_map(|index| self.config.projects.get(*index).cloned())
             .collect::<Vec<_>>();
-        let task =
-            cx.background_executor().spawn(async move {
-                let worker_count = rows.len().min(8);
-                let queue = Arc::new(Mutex::new(
-                    rows.into_iter().enumerate().collect::<VecDeque<_>>(),
-                ));
-                let results = Arc::new(Mutex::new(Vec::new()));
-                thread::scope(|scope| {
-                    for _ in 0..worker_count {
-                        let queue = Arc::clone(&queue);
-                        let results = Arc::clone(&results);
-                        scope.spawn(move || {
-                            loop {
-                                let next = queue
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner)
-                                    .pop_front();
-                                let Some((index, mut row)) = next else {
-                                    break;
-                                };
-                                let mut failures = Vec::new();
-                                match HttpRegistry::latest_blocking(
-                                    row.dependency.ecosystem,
-                                    &row.dependency.name,
-                                ) {
-                                    Ok(version) => row.latest = Some(version),
-                                    Err(error) => failures.push(RequestFailure {
-                                        project_name: row.project_name.clone(),
-                                        crate_name: row.crate_name.clone(),
-                                        dependency_name: row.dependency.name.clone(),
-                                        request: "최신 버전 조회",
-                                        message: error.to_string(),
-                                    }),
-                                }
-                                let vulnerabilities = match osv::query_blocking(&row.dependency) {
-                                    Ok(vulnerabilities) => vulnerabilities,
-                                    Err(error) => {
-                                        failures.push(RequestFailure {
-                                            project_name: row.project_name.clone(),
-                                            crate_name: row.crate_name.clone(),
-                                            dependency_name: row.dependency.name.clone(),
-                                            request: "OSV 취약점 조회",
-                                            message: error.to_string(),
-                                        });
-                                        Vec::new()
-                                    }
-                                };
-                                results
-                                    .lock()
-                                    .unwrap_or_else(PoisonError::into_inner)
-                                    .push((index, row, vulnerabilities, failures));
-                            }
-                        });
-                    }
-                });
-                let mut results = {
-                    let mut results = results.lock().unwrap_or_else(PoisonError::into_inner);
-                    take(&mut *results)
-                };
-                results.sort_unstable_by_key(|(index, _, _, _)| *index);
-                let mut rows = Vec::with_capacity(results.len());
-                let mut found = Vec::new();
-                let mut failures = Vec::new();
-                for (_, row, vulnerabilities, mut request_failures) in results {
-                    found.extend(vulnerabilities.into_iter().map(|vulnerability| {
-                        SecurityFinding {
-                            project_name: row.project_name.clone(),
-                            crate_name: row.crate_name.clone(),
-                            dependency_name: row.dependency.name.clone(),
-                            vulnerability,
-                        }
-                    }));
-                    rows.push(row);
-                    failures.append(&mut request_failures);
-                }
-                for project in audit_projects {
-                    let npm_manager = if project.path.join("pnpm-lock.yaml").exists() {
-                        Some("pnpm")
-                    } else if project.path.join("package-lock.json").exists() {
-                        Some("npm")
-                    } else {
-                        None
-                    };
-                    if let Some(manager) = npm_manager {
-                        match audit::npm(&project.path, manager) {
-                            Ok(audit_findings) => {
-                                found.extend(audit_findings.into_iter().map(|finding| {
-                                    SecurityFinding {
-                                        project_name: project.name.clone(),
-                                        crate_name: None,
-                                        dependency_name: finding.package_name,
-                                        vulnerability: finding.vulnerability,
-                                    }
-                                }));
-                            }
-                            Err(error) => failures.push(RequestFailure {
-                                project_name: project.name.clone(),
-                                crate_name: None,
-                                dependency_name: "프로젝트 전체".into(),
-                                request: "npm audit",
-                                message: error.to_string(),
-                            }),
-                        }
-                    }
-                    if project.path.join("Cargo.lock").exists() {
-                        match audit::cargo(&project.path) {
-                            Ok(audit_findings) => {
-                                found.extend(audit_findings.into_iter().map(|finding| {
-                                    SecurityFinding {
-                                        project_name: project.name.clone(),
-                                        crate_name: None,
-                                        dependency_name: finding.package_name,
-                                        vulnerability: finding.vulnerability,
-                                    }
-                                }));
-                            }
-                            Err(error) => failures.push(RequestFailure {
-                                project_name: project.name.clone(),
-                                crate_name: None,
-                                dependency_name: "프로젝트 전체".into(),
-                                request: "cargo audit",
-                                message: error.to_string(),
-                            }),
-                        }
-                    }
-                }
-                let mut seen = HashSet::new();
-                found.retain(|finding| {
-                    seen.insert((
-                        finding.project_name.clone(),
-                        finding.dependency_name.clone(),
-                        finding.vulnerability.id.clone(),
-                    ))
-                });
-                found.sort_by(|left, right| {
-                    severity_rank(right.vulnerability.severity)
-                        .cmp(&severity_rank(left.vulnerability.severity))
-                });
-                (rows, found, failures)
-            });
+        let task = cx
+            .background_executor()
+            .spawn(async move { SecurityScanService::scan(rows, audit_projects) });
         cx.spawn(async move |view, cx| {
-            let (rows, found, failures) = task.await;
+            let result = task.await;
             let _ = view.update(cx, |this, cx| {
-                this.dependencies = rows;
-                this.vulnerabilities = found;
-                this.request_failures = failures;
+                this.dependencies = result.dependencies;
+                this.vulnerabilities = result.findings;
+                this.request_failures = result.failures;
                 this.security_checked = true;
                 this.busy = false;
                 this.config.settings.last_scan_unix_seconds = SystemTime::now()
@@ -275,61 +136,25 @@ impl DepPilotView {
                     cx.notify();
                 });
                 let command_cancel = Arc::clone(&cancel);
-                let task = cx.background_executor().spawn(async move {
-                    let mut validation_result = ProjectValidationResult {
-                        project_name: plan.project.name.clone(),
-                        project_path: plan.project.path.clone(),
-                        commands: Vec::new(),
-                        error: None,
-                    };
-                    let result = transaction::run(&plan.protected_paths, || {
-                        if command_cancel.load(Ordering::Relaxed) {
-                            return Err("업데이트를 중단했습니다".into());
-                        }
-                        if let Some(manager) = &plan.manager {
-                            execute_npm_updates(manager, &plan.project.path, &plan.updates)?;
-                        }
-                        execute_cargo_updates(&plan.updates)?;
-                        let commands = validation::detect_commands(&plan.project.path)
-                            .map_err(|error| error.to_string())?;
-                        if commands.is_empty() {
-                            return Err("실행 가능한 검증 명령이 없습니다".into());
-                        }
-                        for command in commands {
-                            if command_cancel.load(Ordering::Relaxed) {
-                                return Err("업데이트 검증을 중단했습니다".into());
-                            }
-                            let checked = validation::run_command(
-                                &plan.project.path,
-                                &command,
-                                &command_cancel,
-                            )
-                            .map_err(|error| error.to_string())?;
-                            let success = checked.success;
-                            validation_result.commands.push(checked);
-                            if !success {
-                                return Err(format!("{} 검증 실패 또는 취소", command.label));
-                            }
-                        }
-                        if command_cancel.load(Ordering::Relaxed) {
-                            return Err("업데이트 검증을 중단했습니다".into());
-                        }
-                        Ok(())
-                    });
-                    if let Err(error) = &result {
-                        validation_result.error = Some(error.clone());
-                    }
-                    (result, validation_result)
+                let (progress_tx, progress_rx) = mpsc::channel();
+                let _ = view.update(cx, |this, cx| {
+                    this.track_validation_progress(name.clone(), progress_rx, cx);
                 });
-                let (result, validation_result) = task.await;
+                let task = cx.background_executor().spawn(async move {
+                    UpdateExecutor::execute(&plan, &command_cancel, |label| {
+                        let _ = progress_tx.send(label.to_owned());
+                    })
+                });
+                let validation_result = task.await;
+                let result = validation_result.error.clone();
                 validation_results.push(validation_result);
                 let _ = view.update(cx, |this, cx| {
                     this.rescan_updated_project(index);
                     cx.notify();
                 });
                 match result {
-                    Ok(()) => succeeded.push(project),
-                    Err(error) => errors.push(format!("{name}: {error}")),
+                    None => succeeded.push(project),
+                    Some(error) => errors.push(format!("{name}: {error}")),
                 }
             }
             let _ = view.update(cx, |this, cx| {
@@ -369,96 +194,19 @@ impl DepPilotView {
                         ))
             })
             .collect::<Vec<_>>();
-        if selected_rows.iter().any(|row| row.latest.is_none()) {
-            self.status = "먼저 최신 버전 + OSV 검사를 실행하세요".into();
-            self.upgrade_confirmation = false;
-            return None;
-        }
         let Some(project) = self.config.projects.get(project_index).cloned() else {
             self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
             self.upgrade_confirmation = false;
             return None;
         };
-        let project_path = project.path.clone();
-        let selected = selected_rows
-            .into_iter()
-            .filter_map(|row| {
-                row.latest.as_ref().map(|latest| SelectedUpdate {
-                    name: row.dependency.name.clone(),
-                    version: latest.clone(),
-                    kind: row.dependency.kind,
-                    ecosystem: row.dependency.ecosystem,
-                    manifest_path: row.manifest_path.clone(),
-                    cargo_workspace: row.cargo_workspace,
-                })
-            })
-            .collect::<Vec<_>>();
-        let has_npm_updates = selected
-            .iter()
-            .any(|update| update.ecosystem == Ecosystem::Npm);
-        let manager = if !has_npm_updates {
-            None
-        } else if project_path.join("pnpm-lock.yaml").exists() {
-            Some("pnpm")
-        } else if project_path.join("package-lock.json").exists() {
-            Some("npm")
-        } else {
-            self.status = "package-lock.json 또는 pnpm-lock.yaml을 찾지 못했습니다".into();
-            self.upgrade_confirmation = false;
-            return None;
-        };
-        if selected
-            .iter()
-            .any(|update| update.ecosystem == Ecosystem::Cargo && update.manifest_path.is_none())
-        {
-            self.status = "Cargo.toml 경로를 확인할 수 없어 업데이트를 중단했습니다".into();
-            self.upgrade_confirmation = false;
-            return None;
-        }
-        let mut protected_paths = selected
-            .iter()
-            .filter_map(|update| update.manifest_path.clone())
-            .collect::<Vec<_>>();
-        if has_npm_updates {
-            protected_paths.push(project_path.join("package.json"));
-            protected_paths.push(project_path.join("npm-shrinkwrap.json"));
-            if let Some(manager) = manager {
-                protected_paths.push(project_path.join(if manager == "pnpm" {
-                    "pnpm-lock.yaml"
-                } else {
-                    "package-lock.json"
-                }));
-            }
-        }
-        if selected
-            .iter()
-            .any(|update| update.ecosystem == Ecosystem::Cargo)
-        {
-            protected_paths.push(project_path.join("Cargo.lock"));
-        }
-        protected_paths.sort();
-        protected_paths.dedup();
-        match git::paths_have_changes(&project_path, &protected_paths) {
-            Ok(true) => {
-                self.status =
-                    "업데이트할 manifest 또는 lock 파일에 기존 변경이 있어 중단했습니다".into();
-                self.upgrade_confirmation = false;
-                return None;
-            }
+        match UpdatePlanner::from_rows(project_index, project, selected_rows) {
+            Ok(plan) => Some(plan),
             Err(error) => {
-                self.status = format!("업데이트 대상 파일의 Git 상태 확인 실패: {error}");
+                self.status = error;
                 self.upgrade_confirmation = false;
-                return None;
+                None
             }
-            Ok(false) => {}
         }
-        Some(ProjectUpgradePlan {
-            index: project_index,
-            project,
-            manager: manager.map(str::to_owned),
-            updates: selected,
-            protected_paths,
-        })
     }
 }
 
@@ -753,140 +501,4 @@ pub(super) fn update_count_badge(
         .text_color(rgb(0xffffff))
         .text_sm()
         .child(format!("{label} {count}"))
-}
-
-pub(super) fn execute_npm_updates(
-    manager: &str,
-    project_path: &Path,
-    updates: &[SelectedUpdate],
-) -> Result<(), String> {
-    let executable = if cfg!(windows) {
-        format!("{manager}.cmd")
-    } else {
-        manager.to_owned()
-    };
-    for development in [false, true] {
-        let packages = updates
-            .iter()
-            .filter(|update| update.ecosystem == Ecosystem::Npm)
-            .filter(|update| (update.kind == DependencyKind::Development) == development)
-            .map(|update| npm::update_spec(&update.name, &update.version))
-            .collect::<Vec<_>>();
-        if packages.is_empty() {
-            continue;
-        }
-        let mut command = hidden_command(&executable);
-        command.current_dir(project_path);
-        command.arg(if manager == "pnpm" { "add" } else { "install" });
-        if development {
-            command.arg("-D");
-        }
-        command.args(&packages);
-        run_update_command(command, &format!("{manager} {}", packages.join(" ")))?;
-    }
-    Ok(())
-}
-
-pub(super) fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
-    for update in updates
-        .iter()
-        .filter(|update| update.ecosystem == Ecosystem::Cargo)
-    {
-        let Some(manifest_path) = &update.manifest_path else {
-            return Err(format!("{}의 Cargo.toml 경로가 없습니다", update.name));
-        };
-        let package = format!("{}@{}", update.name, update.version);
-        if update.cargo_workspace {
-            update_workspace_dependency(manifest_path, &update.name, &update.version)?;
-            let mut command = hidden_command("cargo");
-            command
-                .arg("update")
-                .arg("-p")
-                .arg(&update.name)
-                .arg("--precise")
-                .arg(&update.version)
-                .arg("--manifest-path")
-                .arg(manifest_path);
-            run_update_command(command, &format!("cargo update -p {}", update.name))?;
-            continue;
-        }
-        let mut command = hidden_command("cargo");
-        command
-            .arg("add")
-            .arg(&package)
-            .arg("--manifest-path")
-            .arg(manifest_path);
-        match update.kind {
-            DependencyKind::Direct => {}
-            DependencyKind::Development => {
-                command.arg("--dev");
-            }
-            DependencyKind::Build => {
-                command.arg("--build");
-            }
-            DependencyKind::Transitive => {
-                return Err(format!(
-                    "전이 의존성 {}은 직접 업데이트할 수 없습니다",
-                    update.name
-                ));
-            }
-        }
-        run_update_command(command, &format!("cargo add {package}"))?;
-    }
-    Ok(())
-}
-
-pub(super) fn update_workspace_dependency(
-    manifest_path: &Path,
-    dependency_name: &str,
-    version: &str,
-) -> Result<(), String> {
-    use toml_edit::{DocumentMut, Item, Value};
-
-    let source = fs::read_to_string(manifest_path)
-        .map_err(|error| format!("{} 읽기 실패: {error}", manifest_path.display()))?;
-    let mut document = source
-        .parse::<DocumentMut>()
-        .map_err(|error| format!("{} 파싱 실패: {error}", manifest_path.display()))?;
-    let dependency = document
-        .get_mut("workspace")
-        .and_then(Item::as_table_mut)
-        .and_then(|workspace| workspace.get_mut("dependencies"))
-        .and_then(Item::as_table_like_mut)
-        .and_then(|dependencies| dependencies.get_mut(dependency_name))
-        .ok_or_else(|| {
-            format!("[workspace.dependencies]에서 {dependency_name}을 찾지 못했습니다")
-        })?;
-    match dependency {
-        Item::Value(Value::String(_)) => {
-            *dependency = toml_edit::value(version);
-        }
-        Item::Value(Value::InlineTable(table)) => {
-            table.insert("version", Value::from(version));
-        }
-        Item::Table(table) => {
-            table["version"] = toml_edit::value(version);
-        }
-        _ => {
-            return Err(format!(
-                "{dependency_name}의 workspace 의존성 형식을 업데이트할 수 없습니다"
-            ));
-        }
-    }
-    fs::write(manifest_path, document.to_string())
-        .map_err(|error| format!("{} 저장 실패: {error}", manifest_path.display()))
-}
-
-pub(super) fn run_update_command(mut command: Command, description: &str) -> Result<(), String> {
-    let output = command
-        .output()
-        .map_err(|error| format!("{description}: {error}"))?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        Err(format!(
-            "{description}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
-    }
 }

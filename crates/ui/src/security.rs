@@ -360,16 +360,6 @@ impl DepPilotView {
     }
 }
 
-pub(super) fn severity_rank(severity: Severity) -> u8 {
-    match severity {
-        Severity::Critical => 4,
-        Severity::High => 3,
-        Severity::Medium => 2,
-        Severity::Low => 1,
-        Severity::Unknown => 0,
-    }
-}
-
 pub(super) fn severity_label(severity: Severity) -> &'static str {
     match severity {
         Severity::Critical => "CRITICAL",
