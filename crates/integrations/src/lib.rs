@@ -7,3 +7,7 @@ pub mod osv;
 pub mod registry;
 pub mod transaction;
 pub mod validation;
+
+#[cfg(test)]
+#[path = "http_fixture_test.rs"]
+mod http_fixture;

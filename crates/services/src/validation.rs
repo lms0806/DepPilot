@@ -84,6 +84,10 @@ impl ValidationRunner {
                 break;
             }
             progress(&command.label);
+            if cancel.load(Ordering::Relaxed) {
+                result.error = Some("프로젝트 검증을 중단했습니다".into());
+                break;
+            }
             match backend.execute(path, &command, cancel) {
                 Ok(checked) => {
                     let stop = checked.cancelled || (fail_fast && !checked.success);

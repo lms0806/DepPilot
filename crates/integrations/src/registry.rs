@@ -68,20 +68,32 @@ impl HttpRegistry {
             Ecosystem::Npm => format!("https://registry.npmjs.org/{package}/latest"),
             Ecosystem::Cargo => format!("https://crates.io/api/v1/crates/{package}"),
         };
-        let value: serde_json::Value = blocking_client()
-            .get(url)
-            .header(USER_AGENT_HEADER, USER_AGENT)
-            .send()?
-            .error_for_status()?
-            .json()?;
-        value
-            .pointer(if ecosystem == Ecosystem::Npm {
-                "/version"
-            } else {
-                "/crate/max_stable_version"
-            })
-            .and_then(|v| v.as_str())
-            .map(str::to_owned)
-            .ok_or(RegistryError::NotFound)
+        latest_blocking_at(blocking_client(), ecosystem, &url)
     }
 }
+
+fn latest_blocking_at(
+    client: &BlockingClient,
+    ecosystem: Ecosystem,
+    url: &str,
+) -> Result<String, RegistryError> {
+    let value: serde_json::Value = client
+        .get(url)
+        .header(USER_AGENT_HEADER, USER_AGENT)
+        .send()?
+        .error_for_status()?
+        .json()?;
+    value
+        .pointer(if ecosystem == Ecosystem::Npm {
+            "/version"
+        } else {
+            "/crate/max_stable_version"
+        })
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .ok_or(RegistryError::NotFound)
+}
+
+#[cfg(test)]
+#[path = "registry_test.rs"]
+mod tests;

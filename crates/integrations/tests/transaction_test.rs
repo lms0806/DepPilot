@@ -47,3 +47,62 @@ fn backup_failure_prevents_operation() -> Result<(), Box<dyn Error>> {
     assert!(!ran);
     Ok(())
 }
+
+#[test]
+fn later_backup_failure_does_not_run_operation_or_change_earlier_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    fs::write(&manifest, "original").unwrap();
+    let mut ran = false;
+    let result = transaction::run(&[manifest.clone(), dir.path().to_owned()], || {
+        ran = true;
+        Ok(())
+    });
+    assert!(!ran);
+    assert!(result.unwrap_err().contains("백업 실패"));
+    assert_eq!(fs::read_to_string(manifest).unwrap(), "original");
+}
+
+#[test]
+fn rollback_continues_after_one_restore_fails_and_reports_both_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("Cargo.toml");
+    let lock = dir.path().join("Cargo.lock");
+    fs::write(&manifest, "manifest").unwrap();
+    fs::write(&lock, "lock").unwrap();
+    let result: Result<(), String> = transaction::run(&[manifest.clone(), lock.clone()], || {
+        // Only remove the exact temporary fixture file, then block its restoration with a directory.
+        fs::remove_file(&manifest).map_err(|error| error.to_string())?;
+        fs::create_dir(&manifest).map_err(|error| error.to_string())?;
+        fs::write(&lock, "changed").map_err(|error| error.to_string())?;
+        Err("validation failed".into())
+    });
+    let error = result.unwrap_err();
+    assert!(error.contains("validation failed"));
+    assert!(error.contains("복원 실패"));
+    assert!(error.contains("Cargo.toml"));
+    assert!(!error.contains("복원했습니다"));
+    assert_eq!(fs::read_to_string(lock).unwrap(), "lock");
+}
+
+#[test]
+fn absent_file_that_was_never_created_does_not_cause_rollback_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("Cargo.lock");
+    let result: Result<(), String> =
+        transaction::run(slice::from_ref(&lock), || Err("update failed".into()));
+    assert!(result.unwrap_err().contains("복원했습니다"));
+    assert!(!lock.exists());
+}
+
+#[test]
+fn new_directory_instead_of_lockfile_is_reported_as_rollback_failure() {
+    let dir = tempfile::tempdir().unwrap();
+    let lock = dir.path().join("Cargo.lock");
+    let result: Result<(), String> = transaction::run(slice::from_ref(&lock), || {
+        fs::create_dir(&lock).map_err(|error| error.to_string())?;
+        Err("update failed".into())
+    });
+    assert!(result.unwrap_err().contains("복원 실패"));
+    assert!(lock.is_dir());
+}

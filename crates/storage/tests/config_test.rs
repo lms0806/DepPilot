@@ -1,4 +1,4 @@
-use deppilot_storage::config::AppConfig;
+use deppilot_storage::config::{AppConfig, ConfigError};
 use std::fs;
 
 #[test]
@@ -78,4 +78,62 @@ fn loads_projects_saved_before_detection_source_was_added() {
     .unwrap();
 
     assert_eq!(config.projects[0].detected_from, None);
+}
+
+#[test]
+fn corrupt_config_returns_parse_error_without_overwriting_evidence() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let corrupt = b"{\"projects\": [truncated";
+    fs::write(&path, corrupt).unwrap();
+    assert!(matches!(AppConfig::load(&path), Err(ConfigError::Json(_))));
+    assert_eq!(fs::read(path).unwrap(), corrupt);
+}
+
+#[test]
+fn unreadable_config_path_returns_io_error_instead_of_defaults() {
+    let directory = tempfile::tempdir().unwrap();
+    assert!(matches!(
+        AppConfig::load(directory.path()),
+        Err(ConfigError::Io(_))
+    ));
+}
+
+#[test]
+fn failed_temporary_write_preserves_previous_config() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let mut config = AppConfig::default();
+    config.save(&path).unwrap();
+    let original = fs::read(&path).unwrap();
+    // A directory at the temporary file path causes a deterministic write failure on every OS.
+    fs::create_dir(path.with_extension("json.tmp")).unwrap();
+    config.settings.auto_scan = false;
+    assert!(matches!(config.save(&path), Err(ConfigError::Io(_))));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    assert!(AppConfig::load(&path).unwrap().settings.auto_scan);
+}
+
+#[test]
+fn failed_rename_keeps_existing_target_and_recoverable_temporary_config() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::create_dir(&path).unwrap();
+    fs::write(path.join("sentinel"), "keep").unwrap();
+    let config = AppConfig::default();
+    assert!(matches!(config.save(&path), Err(ConfigError::Io(_))));
+    assert_eq!(fs::read_to_string(path.join("sentinel")).unwrap(), "keep");
+    assert!(AppConfig::load(&path.with_extension("json.tmp")).is_ok());
+}
+
+#[test]
+fn invalid_parent_directory_does_not_replace_existing_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let parent = directory.path().join("parent");
+    fs::write(&parent, "keep").unwrap();
+    assert!(matches!(
+        AppConfig::default().save(&parent.join("config.json")),
+        Err(ConfigError::Io(_))
+    ));
+    assert_eq!(fs::read_to_string(parent).unwrap(), "keep");
 }

@@ -271,3 +271,79 @@ fn planner_requires_latest_version_before_creating_update_plan() {
     let result = UpdatePlanner::from_rows(0, project(dir.path()), [&row]);
     assert!(result.err().unwrap().contains("최신 버전"));
 }
+
+#[test]
+fn cancellation_after_update_rolls_back_before_starting_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Cargo.toml"), "original").unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let mut validated = false;
+    let result = UpdateExecutor::execute_with(
+        &plan(dir.path()),
+        &cancel,
+        |plan| {
+            modify(plan)?;
+            cancel.store(true, Ordering::Relaxed);
+            Ok(())
+        },
+        || {
+            validated = true;
+            checked(dir.path(), true)
+        },
+    );
+    assert!(!validated);
+    assert!(!result.succeeded());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Cargo.toml")).unwrap(),
+        "original"
+    );
+    assert!(!dir.path().join("Cargo.lock").exists());
+}
+
+#[test]
+fn missing_validation_commands_cannot_commit_updated_files() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("Cargo.toml"), "original").unwrap();
+    let result = UpdateExecutor::execute_with(
+        &plan(dir.path()),
+        &Arc::new(AtomicBool::new(false)),
+        modify,
+        || {
+            let mut result = checked(dir.path(), true);
+            result.commands.clear();
+            result
+        },
+    );
+    assert!(!result.succeeded());
+    assert_eq!(
+        fs::read_to_string(dir.path().join("Cargo.toml")).unwrap(),
+        "original"
+    );
+}
+
+#[test]
+fn service_propagates_backup_error_without_starting_update_or_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut plan = plan(dir.path());
+    fs::create_dir(dir.path().join("Cargo.toml")).unwrap();
+    plan.protected_paths
+        .push(dir.path().join("additional.lock"));
+    let mut updated = false;
+    let mut validated = false;
+    let result = UpdateExecutor::execute_with(
+        &plan,
+        &Arc::new(AtomicBool::new(false)),
+        |_| {
+            updated = true;
+            Ok(())
+        },
+        || {
+            validated = true;
+            checked(dir.path(), true)
+        },
+    );
+    assert!(!updated);
+    assert!(!validated);
+    assert!(!result.succeeded());
+    assert!(result.error.as_deref().unwrap().contains("백업 실패"));
+}

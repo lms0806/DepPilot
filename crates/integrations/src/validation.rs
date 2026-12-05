@@ -139,15 +139,18 @@ fn read_output<T: Read + Send + 'static>(mut reader: T) -> JoinHandle<Vec<u8>> {
 }
 
 fn terminate_process_tree(child: &mut Child) {
-    if cfg!(windows) {
-        let _ = hidden_command("taskkill")
+    if cfg!(windows)
+        && hidden_command("taskkill")
             .args(["/PID", &child.id().to_string(), "/T", "/F"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
-    } else {
-        let _ = child.kill();
+            .status()
+            .is_ok_and(|status| status.success())
+    {
+        return;
     }
+    // taskkill can be unavailable or denied; still terminate the direct child.
+    let _ = child.kill();
 }
 
 pub fn run_command(
@@ -155,6 +158,15 @@ pub fn run_command(
     spec: &ValidationCommand,
     cancel: &Arc<AtomicBool>,
 ) -> Result<ValidationResult, ValidationError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Ok(ValidationResult {
+            label: spec.label.clone(),
+            command: format!("{} {}", spec.program, spec.args.join(" ")),
+            success: false,
+            cancelled: true,
+            output: "사용자가 검증 실행을 중단했습니다".into(),
+        });
+    }
     let mut child = hidden_command(&spec.program)
         .args(&spec.args)
         .current_dir(project_path)
@@ -208,7 +220,10 @@ impl ProjectValidationResult {
     pub fn succeeded(&self) -> bool {
         self.error.is_none()
             && !self.commands.is_empty()
-            && self.commands.iter().all(|command| command.success)
+            && self
+                .commands
+                .iter()
+                .all(|command| command.success && !command.cancelled)
     }
 }
 

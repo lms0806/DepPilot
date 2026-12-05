@@ -15,6 +15,7 @@ struct FakeValidation {
     fail_first: bool,
     cancel_after_first: bool,
     execution_error: bool,
+    cancelled_result: bool,
 }
 
 impl Default for FakeValidation {
@@ -32,6 +33,7 @@ impl Default for FakeValidation {
             fail_first: false,
             cancel_after_first: false,
             execution_error: false,
+            cancelled_result: false,
         }
     }
 }
@@ -57,7 +59,7 @@ impl ValidationBackend for FakeValidation {
             label: command.label.clone(),
             command: "fake".into(),
             success: !(self.fail_first && command.label == "check"),
-            cancelled: false,
+            cancelled: self.cancelled_result,
             output: "log".into(),
         })
     }
@@ -171,4 +173,38 @@ fn command_spawn_error_stops_remaining_commands() {
     );
     assert_eq!(result.error.as_deref(), Some("spawn failed"));
     assert_eq!(backend.executed.borrow().len(), 1);
+}
+
+#[test]
+fn cancellation_from_progress_callback_prevents_command_execution() {
+    let backend = FakeValidation::default();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let result = ValidationRunner::run_with(
+        "demo",
+        Path::new("."),
+        &cancel,
+        true,
+        |_| cancel.store(true, Ordering::Relaxed),
+        &backend,
+    );
+    assert!(!result.succeeded());
+    assert!(backend.executed.borrow().is_empty());
+}
+
+#[test]
+fn cancelled_command_is_never_a_success_even_if_exit_code_was_zero() {
+    let backend = FakeValidation {
+        cancelled_result: true,
+        ..FakeValidation::default()
+    };
+    let result = ValidationRunner::run_with(
+        "demo",
+        Path::new("."),
+        &Arc::new(AtomicBool::new(false)),
+        false,
+        |_| {},
+        &backend,
+    );
+    assert_eq!(result.commands.len(), 1);
+    assert!(!result.succeeded());
 }

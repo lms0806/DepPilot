@@ -278,11 +278,19 @@ impl OsvClient {
 }
 
 pub fn query_blocking(d: &Dependency) -> Result<Vec<Vulnerability>, OsvError> {
+    query_blocking_at(blocking_client(), "https://api.osv.dev/v1/query", d)
+}
+
+fn query_blocking_at(
+    client: &BlockingClient,
+    url: &str,
+    d: &Dependency,
+) -> Result<Vec<Vulnerability>, OsvError> {
     let Some(version) = d.current_version.as_deref() else {
         return Ok(vec![]);
     };
-    let response: Response = blocking_client()
-        .post("https://api.osv.dev/v1/query")
+    let response: Response = client
+        .post(url)
         .json(&Query {
             version,
             package: Package {
@@ -295,3 +303,7 @@ pub fn query_blocking(d: &Dependency) -> Result<Vec<Vulnerability>, OsvError> {
         .json()?;
     Ok(response.vulns.into_iter().map(into_vulnerability).collect())
 }
+
+#[cfg(test)]
+#[path = "osv_test.rs"]
+mod tests;
