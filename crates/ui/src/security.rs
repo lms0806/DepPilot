@@ -1,4 +1,5 @@
 use super::*;
+use deppilot_services::security::https_advisory_url;
 
 impl DepPilotView {
     fn selectable_description(
@@ -440,10 +441,10 @@ pub(super) fn security_finding_card(
     }
     if let Some(url) = vulnerability
         .advisory_url
-        .as_ref()
-        .filter(|url| url.starts_with("https://") || url.starts_with("http://"))
+        .as_deref()
+        .and_then(https_advisory_url)
     {
-        let open_url = url.clone();
+        let open_url = url;
         card = card.child(
             div()
                 .id(SharedString::from(format!(

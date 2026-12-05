@@ -23,6 +23,7 @@ toml = "1.2.3"
 toml_edit = "0.25.21"
 walkdir = "2.5.1"
 unicode-segmentation = "1.13.3"
+url = "2.5.9"
 
 [workspace.lints.rust]
 trivial_casts = "deny"              # 불필요한 형변환 인식

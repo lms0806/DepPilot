@@ -9,6 +9,7 @@ deppilot-core = { path = "../core" }
 deppilot-integrations = { path = "../integrations" }
 deppilot-storage = { path = "../storage" }
 toml_edit.workspace = true
+url.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

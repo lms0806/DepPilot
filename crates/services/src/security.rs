@@ -13,6 +13,16 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
     thread,
 };
+use url::Url;
+
+/// Return the parsed HTTPS address that may be passed to an external browser.
+pub fn https_advisory_url(value: &str) -> Option<String> {
+    let url = Url::parse(value).ok()?;
+    if url.scheme() != "https" || url.host_str().is_none() {
+        return None;
+    }
+    Some(url.into())
+}
 
 pub trait SecurityBackend: Sync {
     fn latest(&self, ecosystem: Ecosystem, package: &str) -> Result<String, String>;
