@@ -346,7 +346,9 @@ impl DepPilotView {
     fn project_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_2();
         let mut previous_root: Option<&str> = None;
-        for (index, project) in self.config.projects.iter().enumerate() {
+        let mut projects = self.config.projects.iter().enumerate().collect::<Vec<_>>();
+        projects.sort_by_key(|(_, project)| project_root_name(project));
+        for (index, project) in projects {
             let root_name = project_root_name(project);
             if previous_root != Some(root_name) {
                 previous_root = Some(root_name);

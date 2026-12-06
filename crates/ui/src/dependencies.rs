@@ -211,12 +211,27 @@ impl DepPilotView {
 }
 
 impl DepPilotView {
+    fn grouped_dependency_rows(&self) -> Vec<(usize, &DependencyRow)> {
+        let mut rows = self.dependencies.iter().enumerate().collect::<Vec<_>>();
+        // 재스캔으로 끝에 추가된 항목도 같은 루트·프로젝트끼리 모아서 표시한다.
+        rows.sort_by_key(|(_, row)| {
+            (
+                self.config
+                    .projects
+                    .get(row.project_index)
+                    .map_or(row.project_name.as_str(), project_root_name),
+                row.project_index,
+            )
+        });
+        rows
+    }
+
     fn dependency_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_1();
         let mut previous_root: Option<String> = None;
         let mut previous_project = None;
         let mut previous_crate: Option<(usize, String)> = None;
-        for (row_index, row) in self.dependencies.iter().enumerate() {
+        for (row_index, row) in self.grouped_dependency_rows() {
             if previous_project != Some(row.project_index) {
                 previous_project = Some(row.project_index);
                 previous_crate = None;
