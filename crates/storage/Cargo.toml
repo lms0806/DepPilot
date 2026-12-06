@@ -3,6 +3,8 @@ name="deppilot-storage"
 version.workspace=true
 edition.workspace=true
 license.workspace=true
+rust-version.workspace = true
+
 [dependencies]
 directories.workspace=true
 serde.workspace=true

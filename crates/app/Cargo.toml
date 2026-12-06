@@ -3,6 +3,8 @@ name="deppilot"
 version.workspace=true
 edition.workspace=true
 license.workspace=true
+rust-version.workspace = true
+
 [dependencies]
 deppilot-ui={path="../ui"}
 gpui.workspace=true

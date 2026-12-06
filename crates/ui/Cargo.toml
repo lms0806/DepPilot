@@ -3,6 +3,8 @@ name="deppilot-ui"
 version.workspace=true
 edition.workspace=true
 license.workspace=true
+rust-version.workspace = true
+
 [dependencies]
 deppilot-core={path="../core"}
 deppilot-services={path="../services"}
