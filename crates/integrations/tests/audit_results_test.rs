@@ -83,3 +83,49 @@ fn parses_cargo_audit_informational_warnings() {
             .is_some_and(|summary| summary.contains("unmaintained"))
     );
 }
+
+#[test]
+fn rejects_missing_or_wrong_report_containers() {
+    for value in [
+        json!({}),
+        json!(null),
+        json!([]),
+        json!({"error": "unavailable"}),
+        json!({"vulnerabilities": null}),
+    ] {
+        assert!(parse_npm(&value).is_err(), "npm: {value}");
+        assert!(parse_cargo(&value).is_err(), "cargo: {value}");
+    }
+    assert!(parse_npm(&json!({"vulnerabilities": []})).is_err());
+    assert!(parse_cargo(&json!({"vulnerabilities": {"list": {}}})).is_err());
+}
+
+#[test]
+fn rejects_malformed_entries_instead_of_discarding_partial_results() {
+    for invalid in [
+        json!(null),
+        json!("invalid"),
+        json!({}),
+        json!({"severity": "high", "via": false}),
+        json!({"severity": "high", "via": [42]}),
+    ] {
+        assert!(parse_npm(&json!({"vulnerabilities": {"broken": invalid}})).is_err());
+    }
+    let valid = json!({"advisory": {"id": "RUSTSEC-demo"}, "package": {"name": "demo"}});
+    for invalid in [
+        json!(null),
+        json!({}),
+        json!({"advisory": {"id": 42}, "package": {"name": "demo"}}),
+    ] {
+        assert!(parse_cargo(&json!({"vulnerabilities": {"list": [valid, invalid]}})).is_err());
+    }
+    for warnings in [
+        json!([]),
+        json!({"unmaintained": false}),
+        json!({"unmaintained": [{}]}),
+    ] {
+        assert!(
+            parse_cargo(&json!({"vulnerabilities": {"list": []}, "warnings": warnings})).is_err()
+        );
+    }
+}

@@ -1,6 +1,6 @@
 use deppilot_core::{Severity, Vulnerability, process::hidden_command};
 use serde_json::Value;
-use std::{io::Error as IoError, path::Path, process::Command};
+use std::{io::Error as IoError, path::Path, process::Output};
 use thiserror::Error;
 
 use crate::osv::classify_severity;
@@ -19,19 +19,46 @@ pub enum AuditError {
     Json(#[from] serde_json::Error),
     #[error("audit 명령 실패: {0}")]
     Command(String),
+    #[error("audit 응답 형식 오류: {0}")]
+    InvalidResponse(String),
 }
 
-fn command_json(mut command: Command) -> Result<Value, AuditError> {
-    let output = command.output()?;
-    if let Ok(value) = serde_json::from_slice(&output.stdout) {
-        return Ok(value);
+fn command_result(
+    output: &Output,
+    parse: fn(&Value) -> Result<Vec<AuditFinding>, AuditError>,
+) -> Result<Vec<AuditFinding>, AuditError> {
+    let parsed = serde_json::from_slice(&output.stdout)
+        .map_err(AuditError::from)
+        .and_then(|value| parse(&value));
+    if output.status.success() {
+        return parsed;
     }
-    let message = String::from_utf8_lossy(&output.stderr).trim().to_owned();
-    Err(AuditError::Command(if message.is_empty() {
-        format!("종료 코드 {}", output.status)
-    } else {
-        message
-    }))
+    // Audit tools also exit unsuccessfully when a valid report contains findings.
+    // An empty report or an error payload must never turn a failed command into success.
+    match parsed {
+        Ok(findings) if output.status.code().is_some() && !findings.is_empty() => Ok(findings),
+        result => {
+            let detail = match result {
+                Err(error) => error.to_string(),
+                Ok(_) => "실패한 명령이 취약점 또는 경고를 보고하지 않았습니다".into(),
+            };
+            Err(AuditError::Command(format!(
+                "종료 상태 {}: {detail}; {}",
+                output.status,
+                String::from_utf8_lossy(&output.stderr).trim()
+            )))
+        }
+    }
+}
+
+fn validate_report(value: &Value) -> Result<(), AuditError> {
+    if !value.is_object() {
+        return Err(AuditError::InvalidResponse("객체 응답이 필요합니다".into()));
+    }
+    if let Some(error) = value.get("error").filter(|error| !error.is_null()) {
+        return Err(AuditError::Command(error.to_string()));
+    }
+    Ok(())
 }
 
 pub fn npm(project_path: &Path, manager: &str) -> Result<Vec<AuditFinding>, AuditError> {
@@ -42,21 +69,37 @@ pub fn npm(project_path: &Path, manager: &str) -> Result<Vec<AuditFinding>, Audi
     };
     let mut command = hidden_command(executable);
     command.current_dir(project_path).args(["audit", "--json"]);
-    parse_npm(&command_json(command)?)
+    command_result(&command.output()?, parse_npm)
 }
 
 pub fn cargo(project_path: &Path) -> Result<Vec<AuditFinding>, AuditError> {
     let mut command = hidden_command("cargo");
     command.current_dir(project_path).args(["audit", "--json"]);
-    parse_cargo(&command_json(command)?)
+    command_result(&command.output()?, parse_cargo)
 }
 
 pub fn parse_npm(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
-    let Some(vulnerabilities) = value.get("vulnerabilities").and_then(Value::as_object) else {
-        return Ok(Vec::new());
-    };
+    validate_report(value)?;
+    let vulnerabilities = value
+        .get("vulnerabilities")
+        .and_then(Value::as_object)
+        .ok_or_else(|| AuditError::InvalidResponse("vulnerabilities 객체가 필요합니다".into()))?;
     let mut findings = Vec::new();
     for (package_name, entry) in vulnerabilities {
+        if !entry.is_object()
+            || entry.get("severity").and_then(Value::as_str).is_none()
+            || entry.get("via").is_none_or(|via| {
+                via.as_array().is_none_or(|items| {
+                    items
+                        .iter()
+                        .any(|item| !item.is_object() && !item.is_string())
+                })
+            })
+        {
+            return Err(AuditError::InvalidResponse(format!(
+                "{package_name}: 잘못된 취약점 항목"
+            )));
+        }
         let fallback_severity = entry
             .get("severity")
             .and_then(Value::as_str)
@@ -140,32 +183,54 @@ pub fn parse_npm(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
 }
 
 pub fn parse_cargo(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
+    validate_report(value)?;
     let vulnerability_entries = value
         .pointer("/vulnerabilities/list")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .ok_or_else(|| {
+            AuditError::InvalidResponse("vulnerabilities.list 배열이 필요합니다".into())
+        })?;
     let mut findings = vulnerability_entries
         .iter()
-        .filter_map(|entry| cargo_finding(entry, None))
-        .collect::<Vec<_>>();
-    if let Some(warnings) = value.get("warnings").and_then(Value::as_object) {
+        .map(|entry| cargo_finding(entry, None))
+        .collect::<Result<Vec<_>, _>>()?;
+    if let Some(warnings) = value.get("warnings") {
+        let warnings = warnings
+            .as_object()
+            .ok_or_else(|| AuditError::InvalidResponse("warnings 객체가 필요합니다".into()))?;
         for (kind, entries) in warnings {
+            let entries = entries.as_array().ok_or_else(|| {
+                AuditError::InvalidResponse(format!("warnings.{kind} 배열이 필요합니다"))
+            })?;
             findings.extend(
                 entries
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|entry| cargo_finding(entry, Some(kind))),
+                    .iter()
+                    .map(|entry| cargo_finding(entry, Some(kind)))
+                    .collect::<Result<Vec<_>, _>>()?,
             );
         }
     }
     Ok(findings)
 }
 
-fn cargo_finding(entry: &Value, warning_kind: Option<&str>) -> Option<AuditFinding> {
-    let advisory = entry.get("advisory")?;
-    let package_name = entry.pointer("/package/name")?.as_str()?.to_owned();
+fn cargo_finding(entry: &Value, warning_kind: Option<&str>) -> Result<AuditFinding, AuditError> {
+    let invalid = || {
+        AuditError::InvalidResponse(
+            "Cargo 취약점의 advisory.id 또는 package.name이 없습니다".into(),
+        )
+    };
+    let advisory = entry.get("advisory").ok_or_else(invalid)?;
+    let id = advisory
+        .get("id")
+        .and_then(Value::as_str)
+        .filter(|id| !id.is_empty())
+        .ok_or_else(invalid)?;
+    let package_name = entry
+        .pointer("/package/name")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .ok_or_else(invalid)?
+        .to_owned();
     let severity = advisory
         .get("cvss")
         .and_then(Value::as_str)
@@ -187,10 +252,10 @@ fn cargo_finding(entry: &Value, warning_kind: Option<&str>) -> Option<AuditFindi
         || title.to_owned(),
         |kind| format!("cargo audit 경고 ({kind}): {title}"),
     );
-    Some(AuditFinding {
+    Ok(AuditFinding {
         package_name,
         vulnerability: Vulnerability {
-            id: advisory.get("id")?.as_str()?.to_owned(),
+            id: id.to_owned(),
             aliases: advisory
                 .get("aliases")
                 .and_then(Value::as_array)
@@ -214,3 +279,7 @@ fn cargo_finding(entry: &Value, warning_kind: Option<&str>) -> Option<AuditFindi
         },
     })
 }
+
+#[cfg(test)]
+#[path = "audit_test.rs"]
+mod tests;
