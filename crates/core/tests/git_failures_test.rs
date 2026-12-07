@@ -68,8 +68,19 @@ fn empty_commit_and_no_staged_files_fail_without_creating_commit() {
 #[test]
 fn non_repository_and_missing_diff_file_return_errors() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(git::status(dir.path()).is_err());
-    assert!(git::changed_files(dir.path(), false).is_err());
+    // TEMP가 저장소 내부에 있어도 Git이 부모 저장소를 발견하지 않도록 한다.
+    // 존재하지 않는 gitdir을 명시해 확실히 유효하지 않은 저장소를 만든다.
+    let git_marker = dir.path().join(".git");
+    fs::write(&git_marker, "gitdir: missing-git-directory\n").unwrap();
+    assert!(
+        git::status(dir.path()).is_err(),
+        "유효하지 않은 Git 디렉터리는 상태 조회에 실패해야 합니다"
+    );
+    assert!(
+        git::changed_files(dir.path(), false).is_err(),
+        "유효하지 않은 Git 디렉터리는 변경 파일 조회에 실패해야 합니다"
+    );
+    fs::remove_file(git_marker).unwrap();
     assert!(
         hidden_command("git")
             .arg("init")
