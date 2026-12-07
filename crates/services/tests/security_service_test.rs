@@ -39,14 +39,22 @@ fn row(name: &str) -> DependencyRow {
     }
 }
 
+type OsvRequestKey = (Ecosystem, String, Option<String>);
+
 #[derive(Default)]
 struct FakeSecurity {
     audit_error: bool,
     managers: Mutex<Vec<String>>,
+    latest_requests: Mutex<Vec<(Ecosystem, String)>>,
+    osv_requests: Mutex<Vec<OsvRequestKey>>,
 }
 
 impl SecurityBackend for FakeSecurity {
-    fn latest(&self, _: Ecosystem, package: &str) -> Result<String, String> {
+    fn latest(&self, ecosystem: Ecosystem, package: &str) -> Result<String, String> {
+        self.latest_requests
+            .lock()
+            .expect("latest request log lock")
+            .push((ecosystem, package.into()));
         if package == "registry-bad" {
             Err("registry unavailable".into())
         } else {
@@ -54,6 +62,14 @@ impl SecurityBackend for FakeSecurity {
         }
     }
     fn query(&self, dependency: &Dependency) -> Result<Vec<Vulnerability>, String> {
+        self.osv_requests
+            .lock()
+            .expect("OSV request log lock")
+            .push((
+                dependency.ecosystem,
+                dependency.name.clone(),
+                dependency.current_version.clone(),
+            ));
         match dependency.name.as_str() {
             "osv-bad" => Err("OSV unavailable".into()),
             "registry-bad" => Ok(vec![vulnerability("low", Severity::Low)]),
@@ -168,4 +184,119 @@ fn identical_advisories_in_same_named_projects_are_preserved() {
     );
     assert_ne!(result.findings[0].project_id, result.findings[1].project_id);
     assert!(result.failures.is_empty());
+}
+
+#[test]
+fn concurrent_duplicate_requests_are_shared_but_results_keep_each_project() {
+    let rows = (0..24)
+        .map(|index| {
+            let mut row = row("ok");
+            row.project_index = index;
+            row.project_id = format!("project-{index}");
+            row.crate_name = Some(format!("crate-{index}"));
+            row.dependency.kind = if index % 2 == 0 {
+                DependencyKind::Direct
+            } else {
+                DependencyKind::Development
+            };
+            row
+        })
+        .collect();
+    let backend = FakeSecurity::default();
+    let result = SecurityScanService::scan_with(rows, Vec::new(), &backend);
+    assert_eq!(backend.latest_requests.lock().unwrap().len(), 1);
+    assert_eq!(backend.osv_requests.lock().unwrap().len(), 1);
+    assert_eq!(result.dependencies.len(), 24);
+    assert_eq!(result.findings.len(), 24);
+    for (index, row) in result.dependencies.iter().enumerate() {
+        assert_eq!(row.project_index, index);
+        assert_eq!(row.latest.as_deref(), Some("2.0.0"));
+        assert!(
+            result
+                .findings
+                .iter()
+                .any(|finding| finding.project_id == row.project_id
+                    && finding.crate_name == row.crate_name)
+        );
+    }
+    assert!(result.failures.is_empty());
+}
+
+#[test]
+fn request_keys_separate_ecosystems_packages_and_installed_versions() {
+    let first = row("ok");
+    let mut other_version = first.clone();
+    other_version.dependency.current_version = Some("1.1.0".into());
+    let mut other_ecosystem = first.clone();
+    other_ecosystem.dependency.ecosystem = Ecosystem::Cargo;
+    let mut unknown_version = first.clone();
+    unknown_version.dependency.current_version = None;
+    let rows = vec![
+        first,
+        other_version,
+        other_ecosystem,
+        unknown_version,
+        row("other-package"),
+    ];
+    let backend = FakeSecurity::default();
+    SecurityScanService::scan_with(rows.clone(), Vec::new(), &backend);
+    assert_eq!(backend.latest_requests.lock().unwrap().len(), 3);
+    assert_eq!(backend.osv_requests.lock().unwrap().len(), 5);
+    for row in rows {
+        let dependency = row.dependency;
+        assert!(
+            backend
+                .latest_requests
+                .lock()
+                .unwrap()
+                .contains(&(dependency.ecosystem, dependency.name.clone()))
+        );
+        assert!(backend.osv_requests.lock().unwrap().contains(&(
+            dependency.ecosystem,
+            dependency.name,
+            dependency.current_version
+        )));
+    }
+}
+
+#[test]
+fn shared_failures_are_reported_for_each_project_and_retried_on_next_scan() {
+    let backend = FakeSecurity::default();
+    let mut other_registry = row("registry-bad");
+    other_registry.project_id = "other-project".into();
+    let mut other_osv = row("osv-bad");
+    other_osv.project_id = "other-project".into();
+    let rows = vec![
+        row("registry-bad"),
+        other_registry,
+        row("osv-bad"),
+        other_osv,
+    ];
+    for scan_number in [1, 2] {
+        let result = SecurityScanService::scan_with(rows.clone(), Vec::new(), &backend);
+        assert_eq!(
+            backend.latest_requests.lock().unwrap().len(),
+            2 * scan_number
+        );
+        assert_eq!(backend.osv_requests.lock().unwrap().len(), 2 * scan_number);
+        assert_eq!(result.failures.len(), 4);
+        for project_id in ["project-demo", "other-project"] {
+            assert!(
+                result
+                    .failures
+                    .iter()
+                    .any(|failure| failure.project_id == project_id
+                        && failure.request == "최신 버전 조회"
+                        && failure.message == "registry unavailable")
+            );
+            assert!(
+                result
+                    .failures
+                    .iter()
+                    .any(|failure| failure.project_id == project_id
+                        && failure.request == "OSV 취약점 조회"
+                        && failure.message == "OSV unavailable")
+            );
+        }
+    }
 }

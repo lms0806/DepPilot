@@ -7,10 +7,11 @@ use deppilot_integrations::{
 };
 use deppilot_storage::config::RegisteredProject;
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
+    hash::Hash,
     mem::take,
     path::Path,
-    sync::{Arc, Mutex, PoisonError},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     thread,
 };
 use url::Url;
@@ -47,6 +48,37 @@ impl SecurityBackend for LiveSecurityBackend {
     }
 }
 
+type SharedResponse<T> = Arc<OnceLock<Result<T, String>>>;
+
+/// One response per key within a scan, including concurrent requests and failures.
+/// The map lock is released before network work so unrelated keys run in parallel.
+struct ScanRequests<K, V> {
+    responses: Mutex<HashMap<K, SharedResponse<V>>>,
+}
+
+impl<K: Eq + Hash, V: Clone> ScanRequests<K, V> {
+    fn new() -> Self {
+        Self {
+            responses: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn get_or_request(
+        &self,
+        key: K,
+        request: impl FnOnce() -> Result<V, String>,
+    ) -> Result<V, String> {
+        let response = {
+            let mut responses = self
+                .responses
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            Arc::clone(responses.entry(key).or_default())
+        };
+        response.get_or_init(request).clone()
+    }
+}
+
 pub struct SecurityScanResult {
     pub dependencies: Vec<DependencyRow>,
     pub findings: Vec<SecurityFinding>,
@@ -62,6 +94,8 @@ impl SecurityScanService {
         audit_projects: Vec<RegisteredProject>,
         backend: &impl SecurityBackend,
     ) -> SecurityScanResult {
+        let latest_requests = ScanRequests::new();
+        let osv_requests = ScanRequests::new();
         let worker_count = rows.len().min(8);
         let queue = Arc::new(Mutex::new(
             rows.into_iter().enumerate().collect::<VecDeque<_>>(),
@@ -71,6 +105,8 @@ impl SecurityScanService {
             for _ in 0..worker_count {
                 let queue = Arc::clone(&queue);
                 let results = Arc::clone(&results);
+                let latest_requests = &latest_requests;
+                let osv_requests = &osv_requests;
                 scope.spawn(move || {
                     loop {
                         let next = queue
@@ -81,7 +117,10 @@ impl SecurityScanService {
                             break;
                         };
                         let mut failures = Vec::new();
-                        match backend.latest(row.dependency.ecosystem, &row.dependency.name) {
+                        let package_key = (row.dependency.ecosystem, row.dependency.name.clone());
+                        match latest_requests.get_or_request(package_key.clone(), || {
+                            backend.latest(row.dependency.ecosystem, &row.dependency.name)
+                        }) {
                             Ok(version) => row.latest = Some(version),
                             Err(error) => failures.push(RequestFailure {
                                 project_id: row.project_id.clone(),
@@ -92,7 +131,10 @@ impl SecurityScanService {
                                 message: error,
                             }),
                         }
-                        let vulnerabilities = match backend.query(&row.dependency) {
+                        let osv_key = (package_key, row.dependency.current_version.clone());
+                        let vulnerabilities = match osv_requests
+                            .get_or_request(osv_key, || backend.query(&row.dependency))
+                        {
                             Ok(vulnerabilities) => vulnerabilities,
                             Err(error) => {
                                 failures.push(RequestFailure {
