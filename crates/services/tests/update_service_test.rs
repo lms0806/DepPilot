@@ -4,7 +4,7 @@ use deppilot_services::{
     models::{DependencyRow, ProjectUpgradePlan, SelectedUpdate},
     update::{UpdateExecutor, UpdatePlanner},
 };
-use deppilot_storage::config::RegisteredProject;
+use deppilot_storage::config::{RegisteredProject, new_project_id};
 use std::{
     fs,
     path::Path,
@@ -16,6 +16,7 @@ use std::{
 
 fn project(path: &Path) -> RegisteredProject {
     RegisteredProject {
+        id: new_project_id(),
         name: "demo".into(),
         path: path.to_owned(),
         enabled: true,
@@ -254,6 +255,7 @@ fn planner_rejects_empty_selection_and_cargo_without_manifest() {
 fn planner_requires_latest_version_before_creating_update_plan() {
     let dir = tempfile::tempdir().unwrap();
     let row = DependencyRow {
+        project_id: "project-demo".into(),
         project_index: 0,
         project_name: "demo".into(),
         crate_name: None,

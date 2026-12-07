@@ -1,5 +1,5 @@
 use deppilot_storage::config::{AppConfig, ConfigError};
-use std::fs;
+use std::{collections::HashSet, fs};
 
 #[test]
 fn defaults_auto_check_interval_to_ten_minutes() {
@@ -136,4 +136,52 @@ fn invalid_parent_directory_does_not_replace_existing_file() {
         Err(ConfigError::Io(_))
     ));
     assert_eq!(fs::read_to_string(parent).unwrap(), "keep");
+}
+
+#[test]
+fn migrates_missing_blank_and_duplicate_ids_and_persists_them() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(
+        &path,
+        r#"{"projects":[
+        {"id":"existing-id","name":"backend","path":"a/backend","enabled":true},
+        {"id":"existing-id","name":"backend","path":"b/backend","enabled":true},
+        {"name":"backend","path":"c/backend","enabled":true},
+        {"id":" ","name":"backend","path":"d/backend","enabled":true}
+    ]}"#,
+    )
+    .unwrap();
+    let config = AppConfig::load(&path).unwrap();
+    assert_eq!(config.projects[0].id, "existing-id");
+    let ids: HashSet<_> = config.projects.iter().map(|p| &p.id).collect();
+    assert_eq!(ids.len(), 4);
+    assert!(ids.iter().all(|id| !id.trim().is_empty()));
+    let loaded = AppConfig::load(&path).unwrap();
+    for (before, after) in config.projects.iter().zip(&loaded.projects) {
+        assert_eq!(before.id, after.id);
+    }
+}
+
+#[test]
+fn project_identity_survives_rename_relocation_and_reordering() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(
+        &path,
+        r#"{"projects":[
+        {"name":"backend","path":"a/backend","enabled":true},
+        {"name":"backend","path":"b/backend","enabled":true}
+    ]}"#,
+    )
+    .unwrap();
+    let mut config = AppConfig::load(&path).unwrap();
+    let id = config.projects[0].id.clone();
+    config.projects[0].name = "renamed".into();
+    config.projects[0].path = "moved/backend".into();
+    config.projects.reverse();
+    config.save(&path).unwrap();
+    let loaded = AppConfig::load(&path).unwrap();
+    assert_eq!(loaded.projects[1].id, id);
+    assert_eq!(loaded.projects[1].name, "renamed");
 }

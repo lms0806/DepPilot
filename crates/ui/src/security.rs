@@ -81,7 +81,7 @@ impl DepPilotView {
     fn security_finding(&self, finding: &SecurityFinding, cx: &mut Context<Self>) -> gpui::Div {
         let key = format!(
             "{}:{:?}:{}:{}",
-            finding.project_name,
+            finding.project_id,
             finding.crate_name,
             finding.dependency_name,
             finding.vulnerability.id
@@ -227,20 +227,20 @@ impl DepPilotView {
                 Severity::Unknown,
                 severity_count(Severity::Unknown),
             ));
-        let mut project_names = Vec::new();
+        let mut projects = Vec::new();
         for finding in &self.vulnerabilities {
-            if !project_names.contains(&finding.project_name) {
-                project_names.push(finding.project_name.clone());
+            if !projects.iter().any(|(id, _)| id == &finding.project_id) {
+                projects.push((finding.project_id.clone(), finding.project_name.clone()));
             }
         }
         let mut findings = div().flex().flex_col().gap_3();
-        for project_name in project_names {
+        for (project_id, project_name) in projects {
             let project_findings = self
                 .vulnerabilities
                 .iter()
-                .filter(|finding| finding.project_name == project_name)
+                .filter(|finding| finding.project_id == project_id)
                 .collect::<Vec<_>>();
-            let collapsed = self.collapsed_security_projects.contains(&project_name);
+            let collapsed = self.collapsed_security_projects.contains(&project_id);
             let critical = project_findings
                 .iter()
                 .filter(|finding| finding.vulnerability.severity == Severity::Critical)
@@ -249,12 +249,10 @@ impl DepPilotView {
                 .iter()
                 .filter(|finding| finding.vulnerability.severity == Severity::High)
                 .count();
-            let header_project_name = project_name.clone();
+            let header_project_id = project_id.clone();
             let mut project_group = div().flex().flex_col().gap_2().child(
                 div()
-                    .id(SharedString::from(format!(
-                        "security-project-{project_name}"
-                    )))
+                    .id(SharedString::from(format!("security-project-{project_id}")))
                     .p_3()
                     .rounded_md()
                     .bg(rgb(0x1e293b))
@@ -274,12 +272,9 @@ impl DepPilotView {
                         high
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this
-                            .collapsed_security_projects
-                            .remove(&header_project_name)
-                        {
+                        if !this.collapsed_security_projects.remove(&header_project_id) {
                             this.collapsed_security_projects
-                                .insert(header_project_name.clone());
+                                .insert(header_project_id.clone());
                         }
                         cx.notify();
                     })),

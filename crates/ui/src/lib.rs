@@ -12,7 +12,7 @@ use deppilot_services::{
     update::{UpdateExecutor, UpdatePlanner},
     validation::{ProjectValidationResult, ValidationRunner},
 };
-use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path};
+use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path, new_project_id};
 use gpui::{
     App, Context, Entity, IntoElement, PathPromptOptions, Render, SharedString, Window, div,
     prelude::*, px, rgb,

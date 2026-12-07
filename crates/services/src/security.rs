@@ -84,6 +84,7 @@ impl SecurityScanService {
                         match backend.latest(row.dependency.ecosystem, &row.dependency.name) {
                             Ok(version) => row.latest = Some(version),
                             Err(error) => failures.push(RequestFailure {
+                                project_id: row.project_id.clone(),
                                 project_name: row.project_name.clone(),
                                 crate_name: row.crate_name.clone(),
                                 dependency_name: row.dependency.name.clone(),
@@ -95,6 +96,7 @@ impl SecurityScanService {
                             Ok(vulnerabilities) => vulnerabilities,
                             Err(error) => {
                                 failures.push(RequestFailure {
+                                    project_id: row.project_id.clone(),
                                     project_name: row.project_name.clone(),
                                     crate_name: row.crate_name.clone(),
                                     dependency_name: row.dependency.name.clone(),
@@ -125,6 +127,7 @@ impl SecurityScanService {
                 vulnerabilities
                     .into_iter()
                     .map(|vulnerability| SecurityFinding {
+                        project_id: row.project_id.clone(),
                         project_name: row.project_name.clone(),
                         crate_name: row.crate_name.clone(),
                         dependency_name: row.dependency.name.clone(),
@@ -146,6 +149,7 @@ impl SecurityScanService {
                 match backend.npm_audit(&project.path, manager) {
                     Ok(audit_findings) => {
                         found.extend(audit_findings.into_iter().map(|finding| SecurityFinding {
+                            project_id: project.id.clone(),
                             project_name: project.name.clone(),
                             crate_name: None,
                             dependency_name: finding.package_name,
@@ -153,6 +157,7 @@ impl SecurityScanService {
                         }));
                     }
                     Err(error) => failures.push(RequestFailure {
+                        project_id: project.id.clone(),
                         project_name: project.name.clone(),
                         crate_name: None,
                         dependency_name: "프로젝트 전체".into(),
@@ -165,6 +170,7 @@ impl SecurityScanService {
                 match backend.cargo_audit(&project.path) {
                     Ok(audit_findings) => {
                         found.extend(audit_findings.into_iter().map(|finding| SecurityFinding {
+                            project_id: project.id.clone(),
                             project_name: project.name.clone(),
                             crate_name: None,
                             dependency_name: finding.package_name,
@@ -172,6 +178,7 @@ impl SecurityScanService {
                         }));
                     }
                     Err(error) => failures.push(RequestFailure {
+                        project_id: project.id.clone(),
                         project_name: project.name.clone(),
                         crate_name: None,
                         dependency_name: "프로젝트 전체".into(),
@@ -184,7 +191,7 @@ impl SecurityScanService {
         let mut seen = HashSet::new();
         found.retain(|finding| {
             seen.insert((
-                finding.project_name.clone(),
+                finding.project_id.clone(),
                 finding.dependency_name.clone(),
                 finding.vulnerability.id.clone(),
             ))

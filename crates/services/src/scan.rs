@@ -65,6 +65,7 @@ pub fn project_dependencies(
         .into_iter()
         .map(
             |(crate_name, manifest_path, cargo_workspace, dependency)| DependencyRow {
+                project_id: project.id.clone(),
                 project_index: index,
                 project_name: project.name.clone(),
                 crate_name,

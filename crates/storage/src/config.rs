@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashSet,
     fs,
     io::Error as IoError,
     path::{Path, PathBuf},
@@ -7,6 +8,8 @@ use std::{
 use thiserror::Error;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegisteredProject {
+    #[serde(default)]
+    pub id: String,
     pub name: String,
     pub path: PathBuf,
     pub enabled: bool,
@@ -61,9 +64,23 @@ impl AppConfig {
             return Ok(Self::default());
         }
         let mut config: Self = serde_json::from_str(&fs::read_to_string(path)?)?;
+        let mut ids = HashSet::new();
+        let mut migrated = false;
+        for project in &mut config.projects {
+            if project.id.trim().is_empty() || !ids.insert(project.id.clone()) {
+                project.id = new_project_id();
+                while !ids.insert(project.id.clone()) {
+                    project.id = new_project_id();
+                }
+                migrated = true;
+            }
+        }
         if config.settings.scan_interval_seconds == 10 {
             config.settings.scan_interval_seconds = 600;
             config.settings.scan_interval_minutes = 10;
+        }
+        if migrated {
+            config.save(path)?;
         }
         Ok(config)
     }
@@ -81,4 +98,9 @@ pub fn default_config_path() -> Result<PathBuf, ConfigError> {
     directories::ProjectDirs::from("dev", "DepPilot", "DepPilot")
         .map(|d| d.config_dir().join("config.json"))
         .ok_or(ConfigError::NoConfigDir)
+}
+
+/// Stable registration identity, independent of display name and folder location.
+pub fn new_project_id() -> String {
+    uuid::Uuid::new_v4().to_string()
 }

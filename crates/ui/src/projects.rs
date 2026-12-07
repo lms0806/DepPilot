@@ -50,6 +50,7 @@ impl DepPilotView {
                 .unwrap_or("project")
                 .to_owned();
             self.config.projects.push(RegisteredProject {
+                id: new_project_id(),
                 name,
                 detected_from: (path != root).then(|| detected_from.clone()).flatten(),
                 path,
@@ -183,22 +184,21 @@ impl DepPilotView {
         self.dependencies
             .retain(|row| row.project_index != project_index);
         self.dependencies.extend(rows);
-        self.selected_dependencies.retain(|selection| {
-            selection
-                .split_once(':')
-                .and_then(|(index, _)| index.parse::<usize>().ok())
-                != Some(project_index)
-        });
-        let project_name = self
+        let project_id = self
             .config
             .projects
             .get(project_index)
-            .map(|project| project.name.as_str());
-        if let Some(project_name) = project_name {
+            .map(|project| project.id.as_str());
+        if let Some(project_id) = project_id {
+            self.selected_dependencies.retain(|selection| {
+                selection
+                    .split_once(':')
+                    .is_none_or(|(id, _)| id != project_id)
+            });
             self.vulnerabilities
-                .retain(|finding| finding.project_name != project_name);
+                .retain(|finding| finding.project_id != project_id);
             self.request_failures
-                .retain(|failure| failure.project_name != project_name);
+                .retain(|failure| failure.project_id != project_id);
         }
         self.collapsed_dependency_projects.insert(project_index);
         self.upgrade_confirmation = false;

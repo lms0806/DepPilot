@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 #[derive(Clone)]
 pub struct DependencyRow {
+    pub project_id: String,
     pub project_index: usize,
     pub project_name: String,
     pub crate_name: Option<String>,
@@ -15,6 +16,7 @@ pub struct DependencyRow {
 
 #[derive(Clone)]
 pub struct SecurityFinding {
+    pub project_id: String,
     pub project_name: String,
     pub crate_name: Option<String>,
     pub dependency_name: String,
@@ -31,6 +33,7 @@ pub struct ProjectUpgradePlan {
 
 #[derive(Clone)]
 pub struct RequestFailure {
+    pub project_id: String,
     pub project_name: String,
     pub crate_name: Option<String>,
     pub dependency_name: String,

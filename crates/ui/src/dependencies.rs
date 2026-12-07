@@ -63,13 +63,7 @@ impl DepPilotView {
                 .dependencies
                 .iter()
                 .filter(|row| dependency_update_kind(row) == UpdateKind::UpToDate)
-                .map(|row| {
-                    dependency_selection_key(
-                        row.project_index,
-                        row.crate_name.as_deref(),
-                        &row.dependency.name,
-                    )
-                })
+                .map(dependency_selection_key)
                 .collect::<Vec<_>>();
             for key in hidden {
                 self.selected_dependencies.remove(&key);
@@ -86,11 +80,7 @@ impl DepPilotView {
             .iter()
             .filter(|row| {
                 self.selected_dependencies
-                    .contains(&dependency_selection_key(
-                        row.project_index,
-                        row.crate_name.as_deref(),
-                        &row.dependency.name,
-                    ))
+                    .contains(&dependency_selection_key(row))
             })
             .map(|row| row.project_index)
             .collect::<Vec<_>>();
@@ -187,11 +177,7 @@ impl DepPilotView {
                 row.project_index == project_index
                     && self
                         .selected_dependencies
-                        .contains(&dependency_selection_key(
-                            row.project_index,
-                            row.crate_name.as_deref(),
-                            &row.dependency.name,
-                        ))
+                        .contains(&dependency_selection_key(row))
             })
             .collect::<Vec<_>>();
         let Some(project) = self.config.projects.get(project_index).cloned() else {
@@ -356,9 +342,7 @@ impl DepPilotView {
                     );
                 }
             }
-            let name = row.dependency.name.clone();
-            let selection_key =
-                dependency_selection_key(row.project_index, row.crate_name.as_deref(), &name);
+            let selection_key = dependency_selection_key(row);
             let selected = self.selected_dependencies.contains(&selection_key);
             let current = row
                 .dependency
@@ -493,14 +477,15 @@ pub(super) fn dependency_update_kind(row: &DependencyRow) -> UpdateKind {
         _ => UpdateKind::Unknown,
     }
 }
-pub(super) fn dependency_selection_key(
-    project_index: usize,
-    crate_name: Option<&str>,
-    dependency_name: &str,
-) -> String {
+pub(super) fn dependency_selection_key(row: &DependencyRow) -> String {
     format!(
-        "{project_index}:{}:{dependency_name}",
-        crate_name.unwrap_or("package.json")
+        "{}:{:?}:{:?}:{:?}:{:?}:{}",
+        row.project_id,
+        row.manifest_path,
+        row.crate_name,
+        row.dependency.ecosystem,
+        row.dependency.kind,
+        row.dependency.name
     )
 }
 pub(super) fn update_count_badge(
@@ -516,4 +501,40 @@ pub(super) fn update_count_badge(
         .text_color(rgb(0xffffff))
         .text_sm()
         .child(format!("{label} {count}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use deppilot_core::{Dependency, DependencyKind};
+
+    #[test]
+    fn selection_identity_uses_project_id_and_dependency_kind() {
+        let row = DependencyRow {
+            project_id: "project-one".into(),
+            project_index: 0,
+            project_name: "same-name".into(),
+            crate_name: None,
+            manifest_path: None,
+            cargo_workspace: false,
+            latest: None,
+            dependency: Dependency {
+                name: "demo".into(),
+                ecosystem: Ecosystem::Npm,
+                requirement: "^1.0.0".into(),
+                current_version: None,
+                kind: DependencyKind::Direct,
+            },
+        };
+        let key = dependency_selection_key(&row);
+        let mut other = row.clone();
+        other.project_index = 5;
+        other.project_name = "renamed".into();
+        assert_eq!(key, dependency_selection_key(&other));
+        other.project_id = "project-two".into();
+        assert_ne!(key, dependency_selection_key(&other));
+        other = row;
+        other.dependency.kind = DependencyKind::Development;
+        assert_ne!(key, dependency_selection_key(&other));
+    }
 }

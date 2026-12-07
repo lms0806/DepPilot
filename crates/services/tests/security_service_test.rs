@@ -22,6 +22,7 @@ fn vulnerability(id: &str, severity: Severity) -> Vulnerability {
 
 fn row(name: &str) -> DependencyRow {
     DependencyRow {
+        project_id: "project-demo".into(),
         project_index: 0,
         project_name: "demo".into(),
         crate_name: None,
@@ -85,6 +86,7 @@ impl SecurityBackend for FakeSecurity {
 
 fn project(path: &Path) -> RegisteredProject {
     RegisteredProject {
+        id: "project-demo".into(),
         name: "demo".into(),
         path: path.to_owned(),
         enabled: true,
@@ -150,13 +152,20 @@ fn audit_errors_are_not_silently_treated_as_clean_security_results() {
 }
 
 #[test]
-fn identical_advisories_in_different_projects_are_preserved() {
+fn identical_advisories_in_same_named_projects_are_preserved() {
     let first = row("ok");
     let mut second = first.clone();
     second.project_index = 1;
-    second.project_name = "other".into();
+    second.project_id = "project-other".into();
     let result =
         SecurityScanService::scan_with(vec![first, second], Vec::new(), &FakeSecurity::default());
     assert_eq!(result.findings.len(), 2);
+    assert!(
+        result
+            .findings
+            .iter()
+            .all(|finding| finding.project_name == "demo")
+    );
+    assert_ne!(result.findings[0].project_id, result.findings[1].project_id);
     assert!(result.failures.is_empty());
 }
