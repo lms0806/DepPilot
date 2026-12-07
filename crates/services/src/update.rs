@@ -188,31 +188,40 @@ fn execute_npm_updates(
     project_path: &Path,
     updates: &[SelectedUpdate],
 ) -> Result<(), String> {
+    execute_npm_updates_with(manager, project_path, updates, run_update_command)
+}
+
+/// Update npm manifest requirements and invoke an injectable package-manager runner.
+pub fn execute_npm_updates_with(
+    manager: &str,
+    project_path: &Path,
+    updates: &[SelectedUpdate],
+    run: impl FnOnce(Command, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    if !matches!(manager, "npm" | "pnpm") {
+        return Err(format!("지원하지 않는 패키지 관리자: {manager}"));
+    }
+    let selected = updates
+        .iter()
+        .filter(|update| update.ecosystem == Ecosystem::Npm)
+        .map(|update| (update.name.as_str(), update.kind, update.version.as_str()))
+        .collect::<Vec<_>>();
+    if selected.is_empty() {
+        return Ok(());
+    }
+    npm::update_manifest(&project_path.join("package.json"), &selected)
+        .map_err(|error| error.to_string())?;
     let executable = if cfg!(windows) {
         format!("{manager}.cmd")
     } else {
         manager.to_owned()
     };
-    for development in [false, true] {
-        let packages = updates
-            .iter()
-            .filter(|update| update.ecosystem == Ecosystem::Npm)
-            .filter(|update| (update.kind == DependencyKind::Development) == development)
-            .map(|update| npm::update_spec(&update.name, &update.version))
-            .collect::<Vec<_>>();
-        if packages.is_empty() {
-            continue;
-        }
-        let mut command = hidden_command(&executable);
-        command.current_dir(project_path);
-        command.arg(if manager == "pnpm" { "add" } else { "install" });
-        if development {
-            command.arg("-D");
-        }
-        command.args(&packages);
-        run_update_command(command, &format!("{manager} {}", packages.join(" ")))?;
+    let mut command = hidden_command(executable);
+    command.current_dir(project_path).arg("install");
+    if manager == "pnpm" {
+        command.arg("--no-frozen-lockfile");
     }
-    Ok(())
+    run(command, &format!("{manager} install"))
 }
 
 fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {

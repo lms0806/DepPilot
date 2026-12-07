@@ -1,4 +1,5 @@
 use deppilot_core::{Dependency, DependencyKind, Ecosystem};
+use semver::Version;
 use serde::Deserialize;
 use std::{collections::BTreeMap, fs, io::Error as IoError, path::Path};
 use thiserror::Error;
@@ -10,6 +11,8 @@ pub enum NpmError {
     Json(#[from] serde_json::Error),
     #[error(transparent)]
     Yaml(#[from] serde_yaml::Error),
+    #[error("{0}")]
+    Update(String),
 }
 #[derive(Deserialize, Default)]
 struct Package {
@@ -46,8 +49,63 @@ pub fn parse_manifest(path: &Path) -> Result<Vec<Dependency>, NpmError> {
     Ok(out)
 }
 
-pub fn update_spec(package_name: &str, version: &str) -> String {
-    format!("{package_name}@^{version}")
+/// Preserve the three supported npm requirement styles without widening fixed versions.
+pub fn update_requirement(requirement: &str, version: &str) -> Result<String, NpmError> {
+    let requirement = requirement.trim();
+    let (prefix, current) = if let Some(current) = requirement.strip_prefix('^') {
+        ("^", current)
+    } else if let Some(current) = requirement.strip_prefix('~') {
+        ("~", current)
+    } else {
+        ("", requirement)
+    };
+    if Version::parse(current).is_err() {
+        return Err(NpmError::Update(format!(
+            "버전 표기 '{requirement}'은 자동 업데이트를 지원하지 않습니다 (지원: ^버전, ~버전, 고정 버전)"
+        )));
+    }
+    if Version::parse(version).is_err() {
+        return Err(NpmError::Update(format!(
+            "업데이트 버전 '{version}'이 올바르지 않습니다"
+        )));
+    }
+    Ok(format!("{prefix}{version}"))
+}
+
+/// Read the current manifest, validate every selection, then write once.
+/// Package managers install from this manifest rather than rewriting requirements via add/install specs.
+pub fn update_manifest(
+    path: &Path,
+    updates: &[(&str, DependencyKind, &str)],
+) -> Result<(), NpmError> {
+    let mut manifest: serde_json::Value = serde_json::from_str(&fs::read_to_string(path)?)?;
+    for &(name, kind, version) in updates {
+        let section = match kind {
+            DependencyKind::Direct => "dependencies",
+            DependencyKind::Development => "devDependencies",
+            _ => {
+                return Err(NpmError::Update(format!(
+                    "{name}: 지원하지 않는 npm 의존성 종류입니다"
+                )));
+            }
+        };
+        let entry = manifest
+            .get_mut(section)
+            .and_then(serde_json::Value::as_object_mut)
+            .and_then(|dependencies| dependencies.get_mut(name))
+            .ok_or_else(|| NpmError::Update(format!("{section}에서 {name}을 찾지 못했습니다")))?;
+        let requirement = entry.as_str().ok_or_else(|| {
+            NpmError::Update(format!("{section}.{name}의 버전이 문자열이 아닙니다"))
+        })?;
+        let updated = update_requirement(requirement, version)
+            .map_err(|error| NpmError::Update(format!("{section}.{name}: {error}")))?;
+        *entry = serde_json::Value::String(updated);
+    }
+    fs::write(
+        path,
+        format!("{}\n", serde_json::to_string_pretty(&manifest)?),
+    )?;
+    Ok(())
 }
 
 #[derive(Deserialize, Default)]
