@@ -1,7 +1,7 @@
 use crate::Ecosystem;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, hash_map::Entry},
     path::{Path, PathBuf},
 };
 use walkdir::{DirEntry, WalkDir};
@@ -29,10 +29,10 @@ impl ProjectScanner {
         Self { options }
     }
     pub fn scan(&self, root: &Path) -> Vec<DetectedProject> {
-        let mut found = Vec::new();
-        let mut seen = HashSet::new();
+        let mut found: HashMap<PathBuf, DetectedProject> = HashMap::new();
         for entry in WalkDir::new(root)
             .max_depth(self.options.max_depth)
+            .sort_by_file_name()
             .into_iter()
             .filter_entry(allowed)
             .filter_map(Result::ok)
@@ -47,20 +47,28 @@ impl ProjectScanner {
                 _ => continue,
             };
             let canonical = parent.canonicalize().unwrap_or_else(|_| parent.to_owned());
-            if let Some(project) = found
-                .iter_mut()
-                .find(|project: &&mut DetectedProject| project.path == canonical)
-            {
-                if !project.ecosystems.contains(&ecosystem) {
-                    project.ecosystems.push(ecosystem);
+            match found.entry(canonical.clone()) {
+                Entry::Occupied(mut project) => {
+                    let ecosystems = &mut project.get_mut().ecosystems;
+                    if !ecosystems.contains(&ecosystem) {
+                        ecosystems.push(ecosystem);
+                    }
                 }
-            } else if seen.insert(canonical.clone()) {
-                found.push(DetectedProject {
-                    has_git: find_git(parent, root),
-                    path: canonical,
-                    ecosystems: vec![ecosystem],
-                });
+                Entry::Vacant(project) => {
+                    project.insert(DetectedProject {
+                        has_git: find_git(parent, root),
+                        path: canonical,
+                        ecosystems: vec![ecosystem],
+                    });
+                }
             }
+        }
+        let mut found = found.into_values().collect::<Vec<_>>();
+        for project in &mut found {
+            project.ecosystems.sort_by_key(|ecosystem| match ecosystem {
+                Ecosystem::Npm => 0,
+                Ecosystem::Cargo => 1,
+            });
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));
         found
