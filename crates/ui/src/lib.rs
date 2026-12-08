@@ -122,12 +122,33 @@ impl DepPilotView {
                 .and_then(|name| name.to_str())
                 .map(str::to_owned);
         }
+        let selected_projects = config
+            .projects
+            .iter()
+            .enumerate()
+            .filter_map(|(index, project)| {
+                config
+                    .selected_project_ids
+                    .contains(&project.id)
+                    .then_some(index)
+            })
+            .collect::<HashSet<_>>();
+        let selected_project = config
+            .projects
+            .iter()
+            .enumerate()
+            .find_map(|(index, project)| {
+                (config.active_project_id.as_ref() == Some(&project.id)
+                    && selected_projects.contains(&index))
+                .then_some(index)
+            })
+            .or_else(|| selected_projects.iter().copied().min());
         let mut view = Self {
             page: Page::Dashboard,
             config,
             config_path,
-            selected_project: None,
-            selected_projects: HashSet::new(),
+            selected_project,
+            selected_projects,
             dependencies: vec![],
             vulnerabilities: vec![],
             request_failures: vec![],
@@ -165,6 +186,25 @@ impl DepPilotView {
             Ok(()) => "설정을 저장했습니다".into(),
             Err(e) => format!("설정 저장 실패: {e}"),
         };
+    }
+    fn save_project_selection(&mut self) {
+        self.config.selected_project_ids = self
+            .selected_projects
+            .iter()
+            .filter_map(|index| {
+                self.config
+                    .projects
+                    .get(*index)
+                    .map(|project| project.id.clone())
+            })
+            .collect();
+        self.config.active_project_id = self
+            .selected_project
+            .and_then(|index| self.config.projects.get(index))
+            .map(|project| project.id.clone());
+        if let Err(error) = self.config.save(&self.config_path) {
+            self.status = format!("선택 상태 저장 실패: {error}");
+        }
     }
     fn restart_auto_check(&mut self, cx: &mut Context<Self>) {
         self.auto_check_generation = self.auto_check_generation.wrapping_add(1);

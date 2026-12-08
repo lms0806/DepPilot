@@ -116,6 +116,7 @@ impl DepPilotView {
             self.selected_project = Some(0);
             self.status = format!("프로젝트 {project_count}개를 모두 선택했습니다");
         }
+        self.save_project_selection();
     }
     pub(super) fn scan_selected(&mut self) {
         if self.selected_projects.is_empty() {
@@ -407,6 +408,7 @@ impl DepPilotView {
                             this.selected_projects.insert(index);
                             this.selected_project = Some(index);
                         }
+                        this.save_project_selection();
                         cx.notify();
                     })),
             );

@@ -45,6 +45,10 @@ impl Default for Settings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
     #[serde(default)]
+    pub selected_project_ids: HashSet<String>,
+    #[serde(default)]
+    pub active_project_id: Option<String>,
+    #[serde(default)]
     pub projects: Vec<RegisteredProject>,
     #[serde(default)]
     pub settings: Settings,

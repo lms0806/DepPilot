@@ -185,3 +185,25 @@ fn project_identity_survives_rename_relocation_and_reordering() {
     assert_eq!(loaded.projects[1].id, id);
     assert_eq!(loaded.projects[1].name, "renamed");
 }
+#[test]
+fn persists_project_selection_and_defaults_legacy_selection() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let mut config = AppConfig::default();
+    config.selected_project_ids.insert("project-a".into());
+    config.active_project_id = Some("project-a".into());
+    config.save(&path).unwrap();
+    let restored = AppConfig::load(&path).unwrap();
+    assert_eq!(restored.selected_project_ids, config.selected_project_ids);
+    assert_eq!(restored.active_project_id, config.active_project_id);
+    fs::write(&path, "{}").unwrap();
+    let legacy = AppConfig::load(&path).unwrap();
+    assert!(
+        legacy.selected_project_ids.is_empty(),
+        "기존 설정은 선택 없이 시작해야 합니다"
+    );
+    assert!(
+        legacy.active_project_id.is_none(),
+        "기존 설정에는 활성 프로젝트가 없습니다"
+    );
+}
