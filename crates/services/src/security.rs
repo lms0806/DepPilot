@@ -180,13 +180,11 @@ impl SecurityScanService {
             failures.append(&mut request_failures);
         }
         for project in audit_projects {
-            let npm_manager = if project.path.join("pnpm-lock.yaml").exists() {
-                Some("pnpm")
-            } else if project.path.join("package-lock.json").exists() {
-                Some("npm")
-            } else {
-                None
-            };
+            let npm_manager = deppilot_core::detect_package_manager(&project.path)
+                .ok()
+                .flatten()
+                .map(|manager| manager.as_str())
+                .filter(|manager| matches!(*manager, "npm" | "pnpm"));
             if let Some(manager) = npm_manager {
                 match backend.npm_audit(&project.path, manager) {
                     Ok(audit_findings) => {

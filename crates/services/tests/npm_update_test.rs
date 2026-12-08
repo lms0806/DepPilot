@@ -25,7 +25,7 @@ fn selected() -> Vec<SelectedUpdate> {
 
 #[test]
 fn managers_install_from_current_manifest_without_rewriting_version_specs() {
-    for manager in ["npm", "pnpm"] {
+    for manager in ["npm", "pnpm", "yarn", "bun"] {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("package.json");
         fs::write(&path, r#"{"dependencies":{"demo":"~1.0.0"}}"#).unwrap();

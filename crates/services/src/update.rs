@@ -2,7 +2,9 @@ use crate::{
     models::{DependencyRow, ProjectUpgradePlan, SelectedUpdate},
     validation::ValidationRunner,
 };
-use deppilot_core::{DependencyKind, Ecosystem, git, process::hidden_command};
+use deppilot_core::{
+    DependencyKind, Ecosystem, PackageManager, detect_package_manager, git, process::hidden_command,
+};
 use deppilot_integrations::{npm, transaction, validation::ProjectValidationResult};
 use deppilot_storage::config::RegisteredProject;
 use std::{
@@ -55,14 +57,16 @@ impl UpdatePlanner {
         let has_npm_updates = selected
             .iter()
             .any(|update| update.ecosystem == Ecosystem::Npm);
-        let manager = if !has_npm_updates {
-            None
-        } else if project_path.join("pnpm-lock.yaml").exists() {
-            Some("pnpm")
-        } else if project_path.join("package-lock.json").exists() {
-            Some("npm")
+        let manager = if has_npm_updates {
+            Some(
+                detect_package_manager(&project_path)
+                    .map_err(|error| error.to_string())?
+                    .ok_or_else(|| {
+                        "packageManager 또는 지원하는 lockfile을 찾지 못했습니다".to_owned()
+                    })?,
+            )
         } else {
-            return Err("package-lock.json 또는 pnpm-lock.yaml을 찾지 못했습니다".into());
+            None
         };
         if selected
             .iter()
@@ -78,11 +82,10 @@ impl UpdatePlanner {
             protected_paths.push(project_path.join("package.json"));
             protected_paths.push(project_path.join("npm-shrinkwrap.json"));
             if let Some(manager) = manager {
-                protected_paths.push(project_path.join(if manager == "pnpm" {
-                    "pnpm-lock.yaml"
-                } else {
-                    "package-lock.json"
-                }));
+                protected_paths.push(project_path.join(manager.lockfile()));
+                if manager == PackageManager::Bun {
+                    protected_paths.push(project_path.join("bun.lockb"));
+                }
             }
         }
         if selected
@@ -107,7 +110,7 @@ impl UpdatePlanner {
         Ok(ProjectUpgradePlan {
             index,
             project,
-            manager: manager.map(str::to_owned),
+            manager: manager.map(|manager| manager.as_str().to_owned()),
             updates: selected,
             protected_paths,
         })
@@ -198,7 +201,7 @@ pub fn execute_npm_updates_with(
     updates: &[SelectedUpdate],
     run: impl FnOnce(Command, &str) -> Result<(), String>,
 ) -> Result<(), String> {
-    if !matches!(manager, "npm" | "pnpm") {
+    if !matches!(manager, "npm" | "pnpm" | "yarn" | "bun") {
         return Err(format!("지원하지 않는 패키지 관리자: {manager}"));
     }
     let selected = updates

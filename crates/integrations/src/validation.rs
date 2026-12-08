@@ -1,4 +1,4 @@
-use deppilot_core::process::hidden_command;
+use deppilot_core::{PackageManagerError, detect_package_manager, process::hidden_command};
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
@@ -37,6 +37,8 @@ pub enum ValidationError {
     Io(#[from] IoError),
     #[error(transparent)]
     Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    PackageManager(#[from] PackageManagerError),
 }
 
 #[derive(Deserialize, Default)]
@@ -58,11 +60,9 @@ pub fn detect_commands(project_path: &Path) -> Result<Vec<ValidationCommand>, Va
     let package_json = project_path.join("package.json");
     if package_json.exists() {
         let manifest: PackageManifest = serde_json::from_str(&fs::read_to_string(package_json)?)?;
-        let manager = if project_path.join("pnpm-lock.yaml").exists() {
-            "pnpm"
-        } else {
-            "npm"
-        };
+        let manager = detect_package_manager(project_path)?
+            .map(|manager| manager.as_str())
+            .unwrap_or("npm");
         for script in ["build", "test", "lint"] {
             if manifest.scripts.contains_key(script) {
                 commands.push(ValidationCommand {
