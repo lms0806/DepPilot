@@ -2,6 +2,50 @@ use super::*;
 use deppilot_services::security::https_advisory_url;
 
 impl DepPilotView {
+    fn security_split_panel(&self, findings: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        let selected = self.vulnerabilities.iter().find(|finding| {
+            self.expanded_vulnerabilities.contains(&format!(
+                "{}:{:?}:{}:{}",
+                finding.project_id,
+                finding.crate_name,
+                finding.dependency_name,
+                finding.vulnerability.id
+            ))
+        });
+        let detail = selected.map_or_else(
+            || div().p_6().flex().flex_col().gap_2()
+                .child(div().text_xl().child("취약점 상세"))
+                .child(div().text_sm().text_color(rgb(0x94a3b8)).child("왼쪽 목록에서 취약점을 선택하세요. 영향 범위, 수정 버전과 보안 권고를 여기서 확인할 수 있습니다.")),
+            |finding| self.security_finding(finding, true, cx),
+        );
+        div()
+            .flex()
+            .flex_wrap()
+            .flex_shrink_0()
+            .gap_4()
+            .items_start()
+            .child(
+                div()
+                    .id("security-findings-list")
+                    .flex_1()
+                    .min_w(px(300.))
+                    .flex_shrink_0()
+                    .child(findings),
+            )
+            .child(
+                div()
+                    .id("security-detail-panel")
+                    .flex_1()
+                    .min_w(px(300.))
+                    .flex_shrink_0()
+                    .p_4()
+                    .rounded_lg()
+                    .bg(rgb(0x111827))
+                    .border_1()
+                    .border_color(rgb(0x334155))
+                    .child(detail),
+            )
+    }
     fn selectable_description(
         &self,
         key: String,
@@ -78,7 +122,12 @@ impl DepPilotView {
                 }
             }))
     }
-    fn security_finding(&self, finding: &SecurityFinding, cx: &mut Context<Self>) -> gpui::Div {
+    fn security_finding(
+        &self,
+        finding: &SecurityFinding,
+        details: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let key = format!(
             "{}:{:?}:{}:{}",
             finding.project_id,
@@ -112,7 +161,7 @@ impl DepPilotView {
                             .gap_3()
                             .child(format!(
                                 "{} {}",
-                                if expanded { "▼" } else { "▶" },
+                                if expanded { "●" } else { "○" },
                                 finding.dependency_name
                             ))
                             .child(security_severity_badge(finding.vulnerability.severity, 1)),
@@ -126,9 +175,9 @@ impl DepPilotView {
                                 "{} · {}",
                                 finding.vulnerability.id,
                                 if expanded {
-                                    "클릭하여 접기"
+                                    "선택됨"
                                 } else {
-                                    "클릭하여 상세 보기"
+                                    "상세 보기 →"
                                 }
                             )),
                     )
@@ -142,13 +191,44 @@ impl DepPilotView {
                         ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.expanded_vulnerabilities.remove(&toggle_key) {
-                            this.expanded_vulnerabilities.insert(toggle_key.clone());
-                        }
+                        this.expanded_vulnerabilities.clear();
+                        this.expanded_vulnerabilities.insert(toggle_key.clone());
+                        this.security_text_selection = None;
                         cx.notify();
                     })),
             );
-        if expanded {
+        if details {
+            card = div()
+                .flex()
+                .flex_col()
+                .gap_3()
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(div().text_xl().child(finding.dependency_name.clone()))
+                        .child(Self::button("닫기").on_click(cx.listener(|this, _, _, cx| {
+                            this.expanded_vulnerabilities.clear();
+                            this.security_text_selection = None;
+                            cx.notify();
+                        }))),
+                )
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(rgb(0x94a3b8))
+                        .child(finding.vulnerability.id.clone()),
+                )
+                .child(
+                    div().child(
+                        finding
+                            .vulnerability
+                            .summary
+                            .clone()
+                            .unwrap_or_else(|| "설명 없음".into()),
+                    ),
+                );
             let vulnerability = &finding.vulnerability;
             let affected = if vulnerability.affected_versions.is_empty() {
                 "제공된 영향 범위 정보 없음".to_owned()
@@ -281,7 +361,7 @@ impl DepPilotView {
             );
             if !collapsed {
                 for finding in project_findings {
-                    project_group = project_group.child(self.security_finding(finding, cx));
+                    project_group = project_group.child(self.security_finding(finding, false, cx));
                 }
             }
             findings = findings.child(project_group);
@@ -342,7 +422,7 @@ impl DepPilotView {
             .when(!self.vulnerabilities.is_empty(), |content| {
                 content
                     .child(div().text_xl().child("취약점 결과"))
-                    .child(findings)
+                    .child(self.security_split_panel(findings, cx))
             })
             .when(!self.request_failures.is_empty(), |content| {
                 content
