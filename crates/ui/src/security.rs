@@ -1,8 +1,49 @@
 use super::*;
+use deppilot_services::dependency_paths;
 use deppilot_services::security::https_advisory_url;
 use std::ops::Sub;
 
 impl DepPilotView {
+    fn load_dependency_paths(
+        &mut self,
+        finding: SecurityFinding,
+        key: String,
+        cx: &mut Context<Self>,
+    ) {
+        self.dependency_path_result = None;
+        let Some(project) = self
+            .config
+            .projects
+            .iter()
+            .find(|project| project.id == finding.project_id)
+        else {
+            return;
+        };
+        let root = project.path.clone();
+        let cargo = finding.vulnerability.id.starts_with("RUSTSEC-")
+            || self.dependencies.iter().any(|row| {
+                row.project_id == finding.project_id
+                    && row.dependency.name == finding.dependency_name
+                    && row.dependency.ecosystem == Ecosystem::Cargo
+            });
+        let task = cx.background_executor().spawn(async move {
+            let version = finding
+                .current_version
+                .as_deref()
+                .ok_or_else(|| "No installed version is available.".to_owned())?;
+            dependency_paths::query(&root, &finding.dependency_name, version, cargo)
+        });
+        cx.spawn(async move |view, cx| {
+            let result = task.await;
+            let _ = view.update(cx, |this, cx| {
+                if this.expanded_vulnerabilities.contains(&key) {
+                    this.dependency_path_result = Some((key, result));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
     fn security_split_panel(
         &self,
         findings: gpui::Div,
@@ -162,6 +203,7 @@ impl DepPilotView {
         );
         let expanded = self.expanded_vulnerabilities.contains(&key);
         let toggle_key = key.clone();
+        let selected_finding = finding.clone();
         let description_key = key.clone();
         let mut card = div()
             .flex()
@@ -218,6 +260,11 @@ impl DepPilotView {
                         this.expanded_vulnerabilities.clear();
                         this.expanded_vulnerabilities.insert(toggle_key.clone());
                         this.security_text_selection = None;
+                        this.load_dependency_paths(
+                            selected_finding.clone(),
+                            toggle_key.clone(),
+                            cx,
+                        );
                         cx.notify();
                     })),
             );
@@ -256,6 +303,27 @@ impl DepPilotView {
                     finding.vulnerability.summary.as_deref(),
                 )));
             let vulnerability = &finding.vulnerability;
+            let path_text = match &self.dependency_path_result {
+                Some((id, Ok(paths))) if id == &description_key => paths.clone(),
+                Some((id, Err(error))) if id == &description_key => {
+                    format!("{}: {error}", i18n::text("경로 조회 실패"))
+                }
+                _ => i18n::text("의존 경로를 불러오는 중..."),
+            };
+            card = card.child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x1e293b))
+                    .child(
+                        div()
+                            .mb_2()
+                            .text_sm()
+                            .text_color(rgb(0x94a3b8))
+                            .child(i18n::text("이 버전을 사용하는 라이브러리")),
+                    )
+                    .child(div().text_sm().child(path_text)),
+            );
             let affected = if vulnerability.affected_versions.is_empty() {
                 "제공된 영향 범위 정보 없음".to_owned()
             } else {

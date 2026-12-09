@@ -151,6 +151,12 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 }
 
 const TRANSLATIONS: &[(&str, &str)] = &[
+    (
+        "이 버전을 사용하는 라이브러리",
+        "Libraries using this version",
+    ),
+    ("의존 경로를 불러오는 중...", "Loading dependency paths..."),
+    ("경로 조회 실패", "Failed to load dependency paths"),
     ("프로젝트 전체", "Entire project"),
     ("최신 버전 조회", "Latest version lookup"),
     ("OSV 취약점 조회", "OSV vulnerability lookup"),
