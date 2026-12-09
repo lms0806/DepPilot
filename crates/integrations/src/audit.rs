@@ -80,6 +80,9 @@ pub fn cargo(project_path: &Path) -> Result<Vec<AuditFinding>, AuditError> {
 
 pub fn parse_npm(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
     validate_report(value)?;
+    if let Some(advisories) = value.get("advisories") {
+        return parse_advisories(advisories);
+    }
     let vulnerabilities = value
         .get("vulnerabilities")
         .and_then(Value::as_object)
@@ -180,6 +183,71 @@ pub fn parse_npm(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
         }
     }
     Ok(findings)
+}
+
+fn parse_advisories(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
+    let advisories = value
+        .as_object()
+        .ok_or_else(|| AuditError::InvalidResponse("advisories 객체가 필요합니다".into()))?;
+    advisories
+        .iter()
+        .map(|(id, advisory)| {
+            let required = |key| {
+                advisory.get(key).and_then(Value::as_str).ok_or_else(|| {
+                    AuditError::InvalidResponse(format!("advisory {id}: {key} 문자열이 필요합니다"))
+                })
+            };
+            let package_name = required("module_name")?.to_owned();
+            let severity = classify_severity(required("severity")?);
+            let url = advisory
+                .get("url")
+                .and_then(Value::as_str)
+                .map(str::to_owned);
+            let advisory_id = advisory
+                .get("github_advisory_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .unwrap_or_else(|| format!("npm-{id}"));
+            let fixed_versions = advisory
+                .get("patched_versions")
+                .and_then(Value::as_str)
+                .filter(|version| !version.is_empty() && *version != "<0.0.0")
+                .map(str::to_owned)
+                .into_iter()
+                .collect();
+            Ok(AuditFinding {
+                package_name,
+                vulnerability: Vulnerability {
+                    id: advisory_id,
+                    aliases: advisory
+                        .get("cves")
+                        .and_then(Value::as_array)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_str)
+                        .map(str::to_owned)
+                        .collect(),
+                    summary: advisory
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    severity,
+                    advisory_url: url,
+                    fixed_versions,
+                    details: advisory
+                        .get("overview")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                    affected_versions: advisory
+                        .get("vulnerable_versions")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned)
+                        .into_iter()
+                        .collect(),
+                },
+            })
+        })
+        .collect()
 }
 
 pub fn parse_cargo(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {

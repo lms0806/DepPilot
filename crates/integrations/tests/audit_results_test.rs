@@ -3,6 +3,36 @@ use deppilot_integrations::audit::{parse_cargo, parse_npm};
 use serde_json::json;
 
 #[test]
+fn parses_pnpm_advisories_and_clean_reports() {
+    let findings = parse_npm(&json!({"advisories": {"123": {
+        "module_name": "demo", "severity": "high", "title": "Example issue",
+        "github_advisory_id": "GHSA-demo", "cves": ["CVE-2026-1234"],
+        "url": "https://example.com/advisory", "overview": "Details",
+        "vulnerable_versions": "<2.0.0", "patched_versions": ">=2.0.0"
+    }}}))
+    .unwrap();
+    assert_eq!(findings.len(), 1);
+    let finding = findings.first().unwrap();
+    assert_eq!(finding.package_name, "demo");
+    assert_eq!(finding.vulnerability.severity, Severity::High);
+    assert_eq!(finding.vulnerability.fixed_versions, [">=2.0.0"]);
+    assert_eq!(finding.vulnerability.affected_versions, ["<2.0.0"]);
+    assert_eq!(finding.vulnerability.details.as_deref(), Some("Details"));
+    assert!(
+        parse_npm(&json!({"advisories": {}})).unwrap().is_empty(),
+        "빈 보고서는 취약점이 없어야 합니다"
+    );
+    assert!(
+        parse_npm(&json!({"advisories": []})).is_err(),
+        "잘못된 형식은 오류로 처리해야 합니다"
+    );
+    assert!(
+        parse_npm(&json!({"advisories": {"123": {}}})).is_err(),
+        "필수 항목이 없으면 오류로 처리해야 합니다"
+    );
+}
+
+#[test]
 fn parses_npm_audit_advisories() {
     let result = parse_npm(&json!({
         "vulnerabilities": {
