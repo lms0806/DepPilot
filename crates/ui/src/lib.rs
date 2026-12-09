@@ -281,12 +281,12 @@ impl DepPilotView {
 }
 
 impl Render for DepPilotView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let content = match self.page {
             Page::Dashboard => self.dashboard(),
             Page::Projects => self.projects(cx),
             Page::Dependencies => self.dependency_page(cx),
-            Page::Security => self.security(cx),
+            Page::Security => self.security(window.viewport_size().height, cx),
             Page::Git => self.git(cx),
             Page::Settings => self.settings(cx),
         };

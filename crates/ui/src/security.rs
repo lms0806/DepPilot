@@ -1,8 +1,15 @@
 use super::*;
 use deppilot_services::security::https_advisory_url;
+use std::ops::Sub;
 
 impl DepPilotView {
-    fn security_split_panel(&self, findings: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+    fn security_split_panel(
+        &self,
+        findings: gpui::Div,
+        viewport_height: gpui::Pixels,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let panel_height = viewport_height.sub(px(300.)).max(px(220.));
         let selected = self.vulnerabilities.iter().find(|finding| {
             self.expanded_vulnerabilities.contains(&format!(
                 "{}:{:?}:{}:{}",
@@ -29,14 +36,29 @@ impl DepPilotView {
                     .id("security-findings-list")
                     .flex_1()
                     .min_w(px(300.))
+                    .h(panel_height)
+                    .overflow_y_scroll()
                     .flex_shrink_0()
                     .child(findings),
             )
             .child(
                 div()
-                    .id("security-detail-panel")
+                    .id(SharedString::from(selected.map_or_else(
+                        || "security-detail-empty".to_owned(),
+                        |finding| {
+                            format!(
+                                "security-detail-{}-{:?}-{}-{}",
+                                finding.project_id,
+                                finding.crate_name,
+                                finding.dependency_name,
+                                finding.vulnerability.id
+                            )
+                        },
+                    )))
                     .flex_1()
                     .min_w(px(300.))
+                    .h(panel_height)
+                    .overflow_y_scroll()
                     .flex_shrink_0()
                     .p_4()
                     .rounded_lg()
@@ -264,7 +286,11 @@ impl DepPilotView {
         }
         card
     }
-    pub(super) fn security(&self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn security(
+        &self,
+        viewport_height: gpui::Pixels,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let severity_count = |severity| {
             self.vulnerabilities
                 .iter()
@@ -410,7 +436,7 @@ impl DepPilotView {
             .when(!self.vulnerabilities.is_empty(), |content| {
                 content
                     .child(div().text_xl().child(i18n::text("취약점 결과")))
-                    .child(self.security_split_panel(findings, cx))
+                    .child(self.security_split_panel(findings, viewport_height, cx))
             })
             .when(!self.request_failures.is_empty(), |content| {
                 content
