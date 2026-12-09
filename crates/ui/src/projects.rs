@@ -1,12 +1,25 @@
 use super::*;
 
 impl DepPilotView {
+    /// All project mutations must be serialized with background operations.
+    fn block_project_changes(&mut self) -> bool {
+        if !self.busy {
+            return false;
+        }
+        self.status = "작업 진행 중에는 프로젝트 등록·삭제·선택·Scan을 변경할 수 없습니다".into();
+        true
+    }
+
     pub(super) fn add_folder(
         &mut self,
         _: &gpui::ClickEvent,
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.block_project_changes() {
+            cx.notify();
+            return;
+        }
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -16,6 +29,10 @@ impl DepPilotView {
         cx.spawn(async move |view, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
                 let _ = view.update(cx, |this, cx| {
+                    if this.block_project_changes() {
+                        cx.notify();
+                        return;
+                    }
                     let mut added: usize = 0;
                     this.scan_warnings.clear();
                     for path in paths {
@@ -34,6 +51,9 @@ impl DepPilotView {
         .detach();
     }
     pub(super) fn register_path(&mut self, root: &Path) -> usize {
+        if self.block_project_changes() {
+            return 0;
+        }
         let report = ProjectScanner::new(ScanOptions {
             same_file_system: self.config.settings.same_file_system,
             ..ScanOptions::default()
@@ -73,6 +93,9 @@ impl DepPilotView {
         added
     }
     pub(super) fn remove_selected_projects(&mut self) {
+        if self.block_project_changes() {
+            return;
+        }
         if self.selected_projects.is_empty() {
             self.status = "삭제할 프로젝트를 먼저 선택하세요".into();
             return;
@@ -112,6 +135,9 @@ impl DepPilotView {
         self.status = format!("프로젝트 {removed_count}개 등록을 삭제했습니다 (폴더는 유지됨)");
     }
     pub(super) fn toggle_all_projects(&mut self) {
+        if self.block_project_changes() {
+            return;
+        }
         let project_count = self.config.projects.len();
         if project_count == 0 {
             self.status = "등록된 프로젝트가 없습니다".into();
@@ -131,6 +157,9 @@ impl DepPilotView {
         self.save_project_selection();
     }
     pub(super) fn scan_selected(&mut self) {
+        if self.block_project_changes() {
+            return;
+        }
         if self.selected_projects.is_empty() {
             self.status = "먼저 프로젝트를 선택하세요".into();
             return;
@@ -172,7 +201,10 @@ impl DepPilotView {
             )
         };
     }
-    pub(super) fn rescan_updated_project(&mut self, project_index: usize) {
+    pub(super) fn rescan_updated_project(&mut self, project: &RegisteredProject) {
+        let Some(project_index) = registered_project_index(&self.config.projects, project) else {
+            return;
+        };
         let previous_latest = self
             .dependencies
             .iter()
@@ -251,6 +283,9 @@ impl DepPilotView {
         projects: Vec<RegisteredProject>,
         cx: &mut Context<Self>,
     ) {
+        if self.busy {
+            return;
+        }
         self.busy = true;
         self.status = format!("선택한 프로젝트 {}개의 검증을 실행 중...", projects.len());
         let cancel = Arc::new(AtomicBool::new(false));
@@ -411,6 +446,10 @@ impl DepPilotView {
                         project.name
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.block_project_changes() {
+                            cx.notify();
+                            return;
+                        }
                         if this.selected_projects.remove(&index) {
                             if this.selected_project == Some(index) {
                                 this.selected_project =
@@ -576,6 +615,13 @@ impl DepPilotView {
                             ),
                     ),
             )
+            .when(self.busy, |content| {
+                content.child(
+                    div().text_sm().text_color(rgb(0xfbbf24)).child(
+                        "작업 완료 또는 중단 처리 후 프로젝트 등록·삭제·선택·Scan을 변경할 수 있습니다.",
+                    ),
+                )
+            })
             .child(list)
             .when(!self.scan_warnings.is_empty(), |content| {
                 content.child(
@@ -652,5 +698,51 @@ impl DepPilotView {
             .when(!self.validation_results.is_empty(), |content| {
                 content.child(validation_results)
             })
+    }
+}
+
+// A completed update must never rescan a different registration at an old index.
+fn registered_project_index(
+    projects: &[RegisteredProject],
+    completed: &RegisteredProject,
+) -> Option<usize> {
+    projects
+        .iter()
+        .position(|project| project.id == completed.id && project.path == completed.path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn project(id: &str, path: &str) -> RegisteredProject {
+        RegisteredProject {
+            id: id.into(),
+            name: "same-name".into(),
+            path: path.into(),
+            enabled: true,
+            detected_from: None,
+        }
+    }
+
+    #[test]
+    fn completed_update_follows_identity_after_reordering() {
+        let completed = project("one", "first");
+        let projects = vec![project("two", "second"), completed.clone()];
+        assert_eq!(registered_project_index(&projects, &completed), Some(1));
+    }
+
+    #[test]
+    fn completed_update_ignores_removed_replaced_or_relocated_registration() {
+        let completed = project("one", "first");
+        assert_eq!(registered_project_index(&[], &completed), None);
+        assert_eq!(
+            registered_project_index(&[project("two", "first")], &completed),
+            None
+        );
+        assert_eq!(
+            registered_project_index(&[project("one", "moved")], &completed),
+            None
+        );
     }
 }

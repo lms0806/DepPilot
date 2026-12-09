@@ -235,6 +235,9 @@ impl DepPilotView {
         .detach();
     }
     fn run_auto_check(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         self.selected_projects = self
             .config
             .projects

@@ -2,6 +2,9 @@ use super::*;
 
 impl DepPilotView {
     pub(super) fn check_network(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
         if self.dependencies.is_empty() {
             self.status = "먼저 의존성을 스캔하세요".into();
             return;
@@ -118,7 +121,6 @@ impl DepPilotView {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
-                let index = plan.index;
                 let project = plan.project.clone();
                 let name = project.name.clone();
                 let _ = view.update(cx, |this, cx| {
@@ -139,7 +141,7 @@ impl DepPilotView {
                 let result = validation_result.error.clone();
                 validation_results.push(validation_result);
                 let _ = view.update(cx, |this, cx| {
-                    this.rescan_updated_project(index);
+                    this.rescan_updated_project(&project);
                     cx.notify();
                 });
                 match result {
