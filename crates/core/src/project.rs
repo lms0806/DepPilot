@@ -32,7 +32,6 @@ impl ProjectScanner {
         let mut found: HashMap<PathBuf, DetectedProject> = HashMap::new();
         for entry in WalkDir::new(root)
             .max_depth(self.options.max_depth)
-            .sort_by_file_name()
             .into_iter()
             .filter_entry(allowed)
             .filter_map(Result::ok)
