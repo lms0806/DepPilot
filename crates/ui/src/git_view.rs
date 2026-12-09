@@ -277,13 +277,13 @@ impl DepPilotView {
                     .p_3()
                     .rounded_md()
                     .bg(rgb(0x1e293b))
-                    .child(format!("Branch: {branch}"))
+                    .child(i18n::text(format!("Branch: {branch}")))
                     .child(
                         div()
                             .mt_2()
                             .text_sm()
                             .text_color(rgb(0x94a3b8))
-                            .child(entries),
+                            .child(i18n::text(entries)),
                     ),
             )
             .child(
@@ -303,10 +303,10 @@ impl DepPilotView {
                                     .py_2()
                                     .text_sm()
                                     .text_color(rgb(0x94a3b8))
-                                    .child(format!(
+                                    .child(i18n::text(format!(
                                         "CHANGES · {}개",
                                         self.git_unstaged_files.len()
-                                    )),
+                                    ))),
                             )
                             .child(unstaged_files)
                             .child(
@@ -318,10 +318,10 @@ impl DepPilotView {
                                     .border_color(rgb(0x334155))
                                     .text_sm()
                                     .text_color(rgb(0x94a3b8))
-                                    .child(format!(
+                                    .child(i18n::text(format!(
                                         "STAGED CHANGES · {}개",
                                         self.git_staged_files.len()
-                                    )),
+                                    ))),
                             )
                             .child(staged_files),
                     )
@@ -355,7 +355,7 @@ pub(super) fn render_diff(diff: &str) -> gpui::Stateful<gpui::Div> {
         return viewer.child(
             div()
                 .text_color(rgb(0x94a3b8))
-                .child("표시할 diff가 없습니다."),
+                .child(i18n::text("표시할 diff가 없습니다.")),
         );
     }
     const MAX_LINES: usize = 5_000;
@@ -388,7 +388,9 @@ pub(super) fn render_diff(diff: &str) -> gpui::Stateful<gpui::Div> {
             div()
                 .mt_2()
                 .text_color(rgb(0xfbbf24))
-                .child(format!("diff가 너무 커서 {MAX_LINES}줄까지만 표시합니다.")),
+                .child(i18n::text(format!(
+                    "diff가 너무 커서 {MAX_LINES}줄까지만 표시합니다."
+                ))),
         );
     }
     viewer

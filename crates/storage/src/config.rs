@@ -19,6 +19,8 @@ pub struct RegisteredProject {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
+    pub language: Language,
+    #[serde(default)]
     pub same_file_system: bool,
     pub auto_scan: bool,
     pub scan_interval_minutes: u64,
@@ -35,6 +37,7 @@ fn default_scan_interval_seconds() -> u64 {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: Language::English,
             same_file_system: false,
             auto_scan: true,
             scan_interval_minutes: 10,
@@ -44,6 +47,13 @@ impl Default for Settings {
             check_updates: true,
         }
     }
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Language {
+    #[default]
+    English,
+    Korean,
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {

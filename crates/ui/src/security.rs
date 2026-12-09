@@ -14,8 +14,8 @@ impl DepPilotView {
         });
         let detail = selected.map_or_else(
             || div().p_6().flex().flex_col().gap_2()
-                .child(div().text_xl().child("취약점 상세"))
-                .child(div().text_sm().text_color(rgb(0x94a3b8)).child("왼쪽 목록에서 취약점을 선택하세요. 영향 범위, 수정 버전과 보안 권고를 여기서 확인할 수 있습니다.")),
+                .child(div().text_xl().child(i18n::text("취약점 상세")))
+                .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("왼쪽 목록에서 취약점을 선택하세요. 영향 범위, 수정 버전과 보안 권고를 여기서 확인할 수 있습니다."))),
             |finding| self.security_finding(finding, true, cx),
         );
         div()
@@ -159,11 +159,11 @@ impl DepPilotView {
                             .justify_between()
                             .items_center()
                             .gap_3()
-                            .child(format!(
+                            .child(i18n::text(format!(
                                 "{} {}",
                                 if expanded { "●" } else { "○" },
                                 finding.dependency_name
-                            ))
+                            )))
                             .child(security_severity_badge(finding.vulnerability.severity, 1)),
                     )
                     .child(
@@ -171,7 +171,7 @@ impl DepPilotView {
                             .mt_1()
                             .text_sm()
                             .text_color(rgb(0x94a3b8))
-                            .child(format!(
+                            .child(i18n::text(format!(
                                 "{} · {}",
                                 finding.vulnerability.id,
                                 if expanded {
@@ -179,17 +179,11 @@ impl DepPilotView {
                                 } else {
                                     "상세 보기 →"
                                 }
-                            )),
+                            ))),
                     )
-                    .child(
-                        div().mt_2().text_sm().child(
-                            finding
-                                .vulnerability
-                                .summary
-                                .clone()
-                                .unwrap_or_else(|| "설명 없음".into()),
-                        ),
-                    )
+                    .child(div().mt_2().text_sm().child(i18n::advisory_summary(
+                        finding.vulnerability.summary.as_deref(),
+                    )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.expanded_vulnerabilities.clear();
                         this.expanded_vulnerabilities.insert(toggle_key.clone());
@@ -220,15 +214,9 @@ impl DepPilotView {
                         .text_color(rgb(0x94a3b8))
                         .child(finding.vulnerability.id.clone()),
                 )
-                .child(
-                    div().child(
-                        finding
-                            .vulnerability
-                            .summary
-                            .clone()
-                            .unwrap_or_else(|| "설명 없음".into()),
-                    ),
-                );
+                .child(div().child(i18n::advisory_summary(
+                    finding.vulnerability.summary.as_deref(),
+                )));
             let vulnerability = &finding.vulnerability;
             let affected = if vulnerability.affected_versions.is_empty() {
                 "제공된 영향 범위 정보 없음".to_owned()
@@ -245,7 +233,7 @@ impl DepPilotView {
                             .rounded_md()
                             .bg(rgb(0x1e293b))
                             .text_sm()
-                            .child(format!("영향받는 버전: {affected}")),
+                            .child(i18n::text(format!("영향받는 버전: {affected}"))),
                     )
                     .child(
                         div()
@@ -254,24 +242,24 @@ impl DepPilotView {
                             .rounded_md()
                             .bg(rgb(0x172033))
                             .text_sm()
-                            .child(div().mb_2().text_color(rgb(0x94a3b8)).child("상세 설명"))
                             .child(
-                                self.selectable_description(
-                                    description_key,
-                                    vulnerability.details.clone().unwrap_or_else(|| {
-                                        "추가 설명이 제공되지 않았습니다.".into()
-                                    }),
-                                    cx,
-                                ),
-                            ),
+                                div()
+                                    .mb_2()
+                                    .text_color(rgb(0x94a3b8))
+                                    .child(i18n::text("상세 설명")),
+                            )
+                            .child(self.selectable_description(
+                                description_key,
+                                vulnerability.details.clone().unwrap_or_else(|| {
+                                    i18n::text("추가 설명이 제공되지 않았습니다.")
+                                }),
+                                cx,
+                            )),
                     );
             if vulnerability.fixed_versions.is_empty() {
-                card = card.child(
-                    div()
-                        .ml_3()
-                        .text_sm()
-                        .child("수정 버전 정보가 제공되지 않았습니다. 보안 권고를 확인하세요."),
-                );
+                card = card.child(div().ml_3().text_sm().child(i18n::text(
+                    "수정 버전 정보가 제공되지 않았습니다. 보안 권고를 확인하세요.",
+                )));
             }
         }
         card
@@ -340,17 +328,17 @@ impl DepPilotView {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(format!(
+                    .child(i18n::text(format!(
                         "{} {}",
                         if collapsed { "▶" } else { "▼" },
                         project_name
-                    ))
-                    .child(format!(
+                    )))
+                    .child(i18n::text(format!(
                         "전체 {} · CRITICAL {} · HIGH {}",
                         project_findings.len(),
                         critical,
                         high
-                    ))
+                    )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if !this.collapsed_security_projects.remove(&header_project_id) {
                             this.collapsed_security_projects
@@ -377,10 +365,10 @@ impl DepPilotView {
                     .p_3()
                     .rounded_md()
                     .bg(rgb(0x4c2f16))
-                    .child(format!(
+                    .child(i18n::text(format!(
                         "{} · {} · {}",
                         location, failure.dependency_name, failure.request
-                    ))
+                    )))
                     .child(
                         div()
                             .mt_1()
@@ -400,37 +388,36 @@ impl DepPilotView {
                 |content| content.child(severity_summary),
             )
             .child(if !self.security_checked {
-                div().child("Dependencies에서 최신 버전 + OSV 검사를 실행하세요.")
+                div().child(i18n::text(
+                    "Dependencies에서 최신 버전 + OSV 검사를 실행하세요.",
+                ))
             } else if self.vulnerabilities.is_empty() && self.request_failures.is_empty() {
                 div()
                     .p_3()
                     .rounded_md()
                     .bg(rgb(0x12352b))
-                    .child("검사가 완료되었으며 발견된 취약점이 없습니다.")
+                    .child(i18n::text("검사가 완료되었으며 발견된 취약점이 없습니다."))
             } else if self.vulnerabilities.is_empty() {
-                div()
-                    .p_3()
-                    .rounded_md()
-                    .bg(rgb(0x4c2f16))
-                    .child("성공한 검사에서는 취약점이 없지만, 확인하지 못한 항목이 있습니다.")
+                div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(i18n::text(
+                    "성공한 검사에서는 취약점이 없지만, 확인하지 못한 항목이 있습니다.",
+                ))
             } else {
-                div().child(format!(
+                div().child(i18n::text(format!(
                     "취약점 {}개가 발견되었습니다.",
                     self.vulnerabilities.len()
-                ))
+                )))
             })
             .when(!self.vulnerabilities.is_empty(), |content| {
                 content
-                    .child(div().text_xl().child("취약점 결과"))
+                    .child(div().text_xl().child(i18n::text("취약점 결과")))
                     .child(self.security_split_panel(findings, cx))
             })
             .when(!self.request_failures.is_empty(), |content| {
                 content
-                    .child(
-                        div()
-                            .text_xl()
-                            .child(format!("검사 실패 {}건", self.request_failures.len())),
-                    )
+                    .child(div().text_xl().child(i18n::text(format!(
+                        "검사 실패 {}건",
+                        self.request_failures.len()
+                    ))))
                     .child(failures)
             })
     }
@@ -463,7 +450,7 @@ pub(super) fn security_severity_badge(severity: Severity, count: usize) -> gpui:
         .rounded_md()
         .bg(severity_color(severity))
         .text_color(rgb(0xffffff))
-        .child(format!("{} {count}", severity_label(severity)))
+        .child(i18n::text(format!("{} {count}", severity_label(severity))))
 }
 
 pub(super) fn security_finding_card(
@@ -491,13 +478,13 @@ pub(super) fn security_finding_card(
                 .items_center()
                 .text_sm()
                 .text_color(rgb(0x94a3b8))
-                .child(format!("프로젝트 · {location}")),
+                .child(i18n::text(format!("프로젝트 · {location}"))),
         )
         .child(
             div()
                 .mt_2()
                 .text_sm()
-                .child(format!("관련 식별자: {aliases}")),
+                .child(i18n::text(format!("관련 식별자: {aliases}"))),
         );
     if !vulnerability.fixed_versions.is_empty() {
         card = card.child(
@@ -508,10 +495,10 @@ pub(super) fn security_finding_card(
                 .bg(rgb(0x12352b))
                 .text_color(rgb(0x86efac))
                 .text_sm()
-                .child(format!(
+                .child(i18n::text(format!(
                     "수정 버전: {}",
                     vulnerability.fixed_versions.join(", ")
-                )),
+                ))),
         );
     }
     if let Some(url) = vulnerability
@@ -530,11 +517,11 @@ pub(super) fn security_finding_card(
                 .text_sm()
                 .text_color(rgb(0x60a5fa))
                 .cursor_pointer()
-                .child("보안 권고 원문 보기 ↗")
+                .child(i18n::text("보안 권고 원문 보기 ↗"))
                 .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&open_url))),
         );
     } else {
-        card = card.child(div().text_sm().child("공지 링크 없음"));
+        card = card.child(div().text_sm().child(i18n::text("공지 링크 없음")));
     }
     card
 }

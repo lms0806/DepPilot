@@ -9,5 +9,5 @@ pub mod transaction;
 pub mod validation;
 
 #[cfg(test)]
-#[path = "http_fixture_test.rs"]
+#[path = "../tests/unit/http_fixture_test.rs"]
 mod http_fixture;

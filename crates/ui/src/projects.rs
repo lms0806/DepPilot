@@ -423,7 +423,7 @@ impl DepPilotView {
                             div()
                                 .text_sm()
                                 .text_color(rgb(0x94a3b8))
-                                .child(format!("프로젝트 {project_count}개")),
+                                .child(i18n::text(format!("프로젝트 {project_count}개"))),
                         ),
                 );
             }
@@ -440,11 +440,11 @@ impl DepPilotView {
                         rgb(0x1e293b)
                     })
                     .cursor_pointer()
-                    .child(format!(
+                    .child(i18n::text(format!(
                         "{} {}",
                         if selected { "☑" } else { "☐" },
                         project.name
-                    ))
+                    )))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.block_project_changes() {
                             cx.notify();
@@ -494,7 +494,7 @@ impl DepPilotView {
                     } else {
                         rgb(0x4c1d1d)
                     })
-                    .child(format!(
+                    .child(i18n::text(format!(
                         "{} {}",
                         if command.cancelled {
                             "■"
@@ -504,7 +504,7 @@ impl DepPilotView {
                             "✕"
                         },
                         command.label
-                    ))
+                    )))
                     .child(
                         div()
                             .text_sm()
@@ -535,7 +535,7 @@ impl DepPilotView {
                 .flex()
                 .justify_between()
                 .items_center()
-                .child(format!(
+                .child(i18n::text(format!(
                     "{} {} · {}",
                     if collapsed { "▶" } else { "▼" },
                     project.project_name,
@@ -544,8 +544,8 @@ impl DepPilotView {
                     } else {
                         "실패"
                     }
-                ))
-                .child(format!("명령 {}개", project.commands.len()))
+                )))
+                .child(i18n::text(format!("명령 {}개", project.commands.len())))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.toggle_validation_result(&toggle_path);
                     cx.notify();
@@ -579,8 +579,8 @@ impl DepPilotView {
                     .items_center()
                     .flex_wrap().gap_3()
                     .child(div().flex().flex_col().gap_1()
-                        .child(div().text_2xl().child("프로젝트"))
-                        .child(div().text_sm().text_color(rgb(0x94a3b8)).child(format!("등록 {}개 · 선택 {}개", self.config.projects.len(), self.selected_projects.len()))))
+                        .child(div().text_2xl().child(i18n::text("프로젝트")))
+                        .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text(format!("등록 {}개 · 선택 {}개", self.config.projects.len(), self.selected_projects.len())))))
                     .child(
                         div()
                             .flex()
@@ -610,7 +610,7 @@ impl DepPilotView {
                                     .bg(rgb(0x1e293b)).text_color(rgb(0xfca5a5))
                                     .hover(|style| style.bg(rgb(0x4c1d1d)))
                                     .cursor_pointer()
-                                    .child("선택 등록 삭제")
+                                    .child(i18n::text("선택 등록 삭제"))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.remove_selected_projects();
                                         cx.notify();
@@ -620,9 +620,7 @@ impl DepPilotView {
             )
             .when(self.busy, |content| {
                 content.child(
-                    div().text_sm().text_color(rgb(0xfbbf24)).child(
-                        "작업 완료 또는 중단 처리 후 프로젝트 등록·삭제·선택·Scan을 변경할 수 있습니다.",
-                    ),
+                    div().text_sm().text_color(rgb(0xfbbf24)).child(i18n::text("작업 완료 또는 중단 처리 후 프로젝트 등록·삭제·선택·Scan을 변경할 수 있습니다.")),
                 )
             })
             .child(list)
@@ -632,11 +630,11 @@ impl DepPilotView {
                         .p_3()
                         .rounded_md()
                         .bg(rgb(0x4c1d1d))
-                        .child("일부 폴더를 읽지 못했습니다. 접근 권한과 경로를 확인한 뒤 폴더를 다시 등록하세요.")
+                        .child(i18n::text("일부 폴더를 읽지 못했습니다. 접근 권한과 경로를 확인한 뒤 폴더를 다시 등록하세요."))
                         .children(self.scan_warnings.iter().map(|warning| {
-                            div().mt_2().text_sm().child(format!(
+                            div().mt_2().text_sm().child(i18n::text(format!(
                                 "{}: {}", warning.path.display(), warning.message
-                            ))
+                            )))
                         })),
                 )
             })
@@ -666,7 +664,7 @@ impl DepPilotView {
             )
             .when(
                 self.validation_progress.is_some() || !self.validation_results.is_empty(),
-                |content| content.child(div().text_2xl().child("검증 결과")),
+                |content| content.child(div().text_2xl().child(i18n::text("검증 결과"))),
             )
             .when_some(self.validation_progress.clone(), |content, progress| {
                 content.child(
@@ -677,10 +675,10 @@ impl DepPilotView {
                         .flex()
                         .justify_between()
                         .items_center()
-                        .child(format!(
+                        .child(i18n::text(format!(
                             "검증 실행 중: {} · {}",
                             progress.project_name, progress.command_label
-                        ))
+                        )))
                         .child(
                             div()
                                 .id("cancel-validation")
@@ -690,7 +688,7 @@ impl DepPilotView {
                                 .bg(rgb(0xb91c1c))
                                 .hover(|style| style.bg(rgb(0x991b1b)))
                                 .cursor_pointer()
-                                .child("검증 중단")
+                                .child(i18n::text("검증 중단"))
                                 .on_click(cx.listener(|this, _, _, cx| {
                                     this.cancel_validation();
                                     cx.notify();
@@ -715,37 +713,5 @@ fn registered_project_index(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn project(id: &str, path: &str) -> RegisteredProject {
-        RegisteredProject {
-            id: id.into(),
-            name: "same-name".into(),
-            path: path.into(),
-            enabled: true,
-            detected_from: None,
-        }
-    }
-
-    #[test]
-    fn completed_update_follows_identity_after_reordering() {
-        let completed = project("one", "first");
-        let projects = vec![project("two", "second"), completed.clone()];
-        assert_eq!(registered_project_index(&projects, &completed), Some(1));
-    }
-
-    #[test]
-    fn completed_update_ignores_removed_replaced_or_relocated_registration() {
-        let completed = project("one", "first");
-        assert_eq!(registered_project_index(&[], &completed), None);
-        assert_eq!(
-            registered_project_index(&[project("two", "first")], &completed),
-            None
-        );
-        assert_eq!(
-            registered_project_index(&[project("one", "moved")], &completed),
-            None
-        );
-    }
-}
+#[path = "../tests/unit/projects_test.rs"]
+mod tests;

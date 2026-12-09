@@ -207,3 +207,18 @@ fn persists_project_selection_and_defaults_legacy_selection() {
         "기존 설정에는 활성 프로젝트가 없습니다"
     );
 }
+#[test]
+fn language_defaults_to_english_and_persists_korean() {
+    use deppilot_storage::config::Language;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(&path, "{}").unwrap();
+    let mut config = AppConfig::load(&path).unwrap();
+    assert_eq!(config.settings.language, Language::English);
+    config.settings.language = Language::Korean;
+    config.save(&path).unwrap();
+    assert_eq!(
+        AppConfig::load(&path).unwrap().settings.language,
+        Language::Korean
+    );
+}

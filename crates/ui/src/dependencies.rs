@@ -273,7 +273,7 @@ impl DepPilotView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .child(format!("전체 {dependency_count}"))
+                    .child(i18n::text(format!("전체 {dependency_count}")))
                     .when(major_count > 0, |summary| {
                         summary.child(update_count_badge("MAJOR", major_count, rgb(0xef4444)))
                     })
@@ -301,11 +301,11 @@ impl DepPilotView {
                         .flex()
                         .justify_between()
                         .items_center()
-                        .child(format!(
+                        .child(i18n::text(format!(
                             "{} {}",
                             if collapsed { "▶" } else { "▼" },
                             row.project_name
-                        ))
+                        )))
                         .child(update_summary)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             if !this.collapsed_dependency_projects.remove(&project_index) {
@@ -340,7 +340,7 @@ impl DepPilotView {
                             .bg(rgb(0x172033))
                             .text_color(rgb(0xc4b5fd))
                             .text_sm()
-                            .child(format!("크레이트 · {crate_name}")),
+                            .child(i18n::text(format!("크레이트 · {crate_name}"))),
                     );
                 }
             }
@@ -382,11 +382,11 @@ impl DepPilotView {
                             .items_center()
                             .gap_2()
                             .child(if selected { "☑" } else { "☐" })
-                            .child(format!(
+                            .child(i18n::text(format!(
                                 "{} ({})",
                                 row.dependency.name,
                                 ecosystem(row.dependency.ecosystem)
-                            )),
+                            ))),
                     )
                     .child(version)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -413,9 +413,9 @@ impl DepPilotView {
                     .justify_between()
                     .items_center()
                     .flex_wrap().gap_3()
-                    .child(div().flex().flex_col().gap_1().child(div().text_2xl().child("라이브러리"))
-                        .child(div().text_sm().text_color(rgb(0x94a3b8)).child(format!("의존성 {}개 · 프로젝트별 버전 확인 및 업데이트", self.dependencies.len()))))
-                    .child(div().child(format!("{}개 선택", self.selected_dependencies.len())))
+                    .child(div().flex().flex_col().gap_1().child(div().text_2xl().child(i18n::text("라이브러리")))
+                        .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text(format!("의존성 {}개 · 프로젝트별 버전 확인 및 업데이트", self.dependencies.len())))))
+                    .child(div().child(i18n::text(format!("{}개 선택", self.selected_dependencies.len()))))
                     .child(
                         div()
                             .id("hide-up-to-date-dependencies")
@@ -429,14 +429,14 @@ impl DepPilotView {
                             })
                             .hover(|style| style.bg(rgb(0x334155)))
                             .cursor_pointer()
-                            .child(format!(
+                            .child(i18n::text(format!(
                                 "{} 최신 버전 숨기기",
                                 if self.hide_up_to_date_dependencies {
                                     "☑"
                                 } else {
                                     "☐"
                                 }
-                            ))
+                            )))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_hide_up_to_date();
                                 cx.notify();
@@ -453,13 +453,13 @@ impl DepPilotView {
             )
             .when(self.upgrade_confirmation, |content| content.child(
                 div().p_3().rounded_md().bg(rgb(0x4c2f16)).flex().justify_between().items_center()
-                    .child(format!("선택한 {}개 패키지를 프로젝트별로 업데이트하고 검증합니다. 실패·취소 시 manifest와 lock 파일을 복원합니다. 빌드 산출물과 스크립트 부수 효과는 복원하지 않습니다.", self.selected_dependencies.len()))
+                    .child(i18n::text(format!("선택한 {}개 패키지를 프로젝트별로 업데이트하고 검증합니다. 실패·취소 시 manifest와 lock 파일을 복원합니다. 빌드 산출물과 스크립트 부수 효과는 복원하지 않습니다.", self.selected_dependencies.len())))
                     .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
             ))
-            .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(format!("업데이트 실패 · {error}"))))
+            .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(i18n::text(format!("업데이트 실패 · {error}")))))
             .when(self.dependencies.is_empty(), |content| content.child(div().p_6().rounded_lg().bg(rgb(0x1e293b))
-                .child("아직 불러온 라이브러리가 없습니다")
-                .child(div().mt_2().text_sm().text_color(rgb(0x94a3b8)).child("프로젝트 탭에서 항목을 선택한 뒤 ‘선택 프로젝트 Scan’을 실행하세요."))))
+                .child(i18n::text("아직 불러온 라이브러리가 없습니다"))
+                .child(div().mt_2().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("프로젝트 탭에서 항목을 선택한 뒤 ‘선택 프로젝트 Scan’을 실행하세요.")))))
             .child(list)
     }
 }
@@ -492,7 +492,7 @@ fn dependency_version_columns(
                 .w(px(100.))
                 .text_sm()
                 .text_color(rgb(0x94a3b8))
-                .child(current.to_owned()),
+                .child(i18n::text(current)),
         )
         .child("→")
         .child(
@@ -500,7 +500,7 @@ fn dependency_version_columns(
                 .w(px(100.))
                 .text_sm()
                 .text_color(rgb(0xe2e8f0))
-                .child(latest.to_owned()),
+                .child(i18n::text(latest)),
         )
 }
 
@@ -536,41 +536,9 @@ pub(super) fn update_count_badge(
         .bg(color)
         .text_color(rgb(0xffffff))
         .text_sm()
-        .child(format!("{label} {count}"))
+        .child(i18n::text(format!("{label} {count}")))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use deppilot_core::{Dependency, DependencyKind};
-
-    #[test]
-    fn selection_identity_uses_project_id_and_dependency_kind() {
-        let row = DependencyRow {
-            project_id: "project-one".into(),
-            project_index: 0,
-            project_name: "same-name".into(),
-            crate_name: None,
-            manifest_path: None,
-            cargo_workspace: false,
-            latest: None,
-            dependency: Dependency {
-                name: "demo".into(),
-                ecosystem: Ecosystem::Npm,
-                requirement: "^1.0.0".into(),
-                current_version: None,
-                kind: DependencyKind::Direct,
-            },
-        };
-        let key = dependency_selection_key(&row);
-        let mut other = row.clone();
-        other.project_index = 5;
-        other.project_name = "renamed".into();
-        assert_eq!(key, dependency_selection_key(&other));
-        other.project_id = "project-two".into();
-        assert_ne!(key, dependency_selection_key(&other));
-        other = row;
-        other.dependency.kind = DependencyKind::Development;
-        assert_ne!(key, dependency_selection_key(&other));
-    }
-}
+#[path = "../tests/unit/dependencies_test.rs"]
+mod tests;

@@ -2,7 +2,8 @@ use super::*;
 
 impl DepPilotView {
     pub(super) fn button(label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
-        let label = label.into();
+        let label: SharedString = label.into();
+        let label: SharedString = i18n::text(label.as_ref()).into();
         div()
             .id(label.clone())
             .px_3()
@@ -13,7 +14,7 @@ impl DepPilotView {
             .bg(rgb(0x1e293b))
             .hover(|s| s.bg(rgb(0x334155)))
             .cursor_pointer()
-            .child(label)
+            .child(i18n::text(label))
     }
     pub(super) fn nav(
         &self,
@@ -37,7 +38,7 @@ impl DepPilotView {
                 s.bg(rgb(0x1e3a5f)).text_color(rgb(0xbfdbfe))
             })
             .hover(|s| s.bg(rgb(0x1e293b)))
-            .child(label)
+            .child(i18n::text(label))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.page = page;
                 cx.notify();
@@ -105,7 +106,7 @@ impl DepPilotView {
                                 rgb(0x334155)
                             })
                             .text_sm()
-                            .child(inspection_state),
+                            .child(i18n::text(inspection_state)),
                     ),
             )
             .child(
@@ -152,21 +153,29 @@ impl DepPilotView {
                     .bg(rgb(0x172033))
                     .border_l_4()
                     .border_color(rgb(0x3b82f6))
-                    .child(div().text_sm().text_color(rgb(0x93c5fd)).child("다음 작업"))
-                    .child(div().mt_2().child(guidance))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x93c5fd))
+                            .child(i18n::text("다음 작업")),
+                    )
+                    .child(div().mt_2().child(i18n::text(guidance)))
                     .child(
                         div()
                             .mt_2()
                             .text_sm()
                             .text_color(rgb(0x94a3b8))
-                            .child(format!("마지막 검사: {last_scan}")),
+                            .child(i18n::text(format!("마지막 검사: {last_scan}"))),
                     ),
             )
     }
 }
 
 pub(super) fn section_title(label: &'static str) -> gpui::Div {
-    div().text_lg().text_color(rgb(0xe2e8f0)).child(label)
+    div()
+        .text_lg()
+        .text_color(rgb(0xe2e8f0))
+        .child(i18n::text(label))
 }
 
 pub(super) fn security_summary_card(
@@ -190,7 +199,7 @@ pub(super) fn security_summary_card(
                     div()
                         .text_sm()
                         .text_color(rgb(0x94a3b8))
-                        .child("발견된 취약점"),
+                        .child(i18n::text("발견된 취약점")),
                 )
                 .child(
                     div()
@@ -200,7 +209,7 @@ pub(super) fn security_summary_card(
                         } else {
                             rgb(0x94a3b8)
                         })
-                        .child(format!("요청 실패 {failures}건")),
+                        .child(i18n::text(format!("요청 실패 {failures}건"))),
                 ),
         )
         .child(div().text_2xl().mt_2().child(total.to_string()))
@@ -227,7 +236,7 @@ pub(super) fn card(label: &str, value: usize) -> gpui::Div {
             div()
                 .text_sm()
                 .text_color(rgb(0x94a3b8))
-                .child(label.to_owned()),
+                .child(i18n::text(label)),
         )
         .child(div().text_2xl().mt_2().child(value.to_string()))
 }
@@ -247,7 +256,7 @@ pub(super) fn update_summary_card(
             div()
                 .text_sm()
                 .text_color(rgb(0x94a3b8))
-                .child("업데이트 가능"),
+                .child(i18n::text("업데이트 가능")),
         )
         .child(div().text_2xl().mt_2().child(total.to_string()))
         .child(

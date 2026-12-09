@@ -95,5 +95,5 @@ fn latest_blocking_at(
 }
 
 #[cfg(test)]
-#[path = "registry_test.rs"]
+#[path = "../tests/unit/registry_test.rs"]
 mod tests;

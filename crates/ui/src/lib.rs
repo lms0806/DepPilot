@@ -32,6 +32,8 @@ mod commit_input;
 mod dashboard;
 mod dependencies;
 mod git_view;
+mod i18n;
+use deppilot_storage::config::Language;
 mod projects;
 mod security;
 mod settings;
@@ -123,6 +125,7 @@ impl DepPilotView {
                 .and_then(|name| name.to_str())
                 .map(str::to_owned);
         }
+        i18n::set_korean(config.settings.language == Language::Korean);
         let selected_projects = config
             .projects
             .iter()
@@ -344,11 +347,15 @@ impl Render for DepPilotView {
                             .child(format!(
                                 "{}  {}",
                                 if self.busy {
-                                    "◌ 작업 진행 중 ·"
+                                    if self.config.settings.language == Language::Korean {
+                                        "◌ 작업 진행 중 ·"
+                                    } else {
+                                        "◌ Working ·"
+                                    }
                                 } else {
                                     "●"
                                 },
-                                self.status
+                                i18n::status(&self.status)
                             )),
                     ),
             )

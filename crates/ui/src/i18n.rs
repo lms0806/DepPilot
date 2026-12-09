@@ -1,0 +1,409 @@
+use std::cmp::Reverse;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static KOREAN: AtomicBool = AtomicBool::new(false);
+
+/// Translate only application-generated prefixes, keeping advisory prose intact.
+pub(super) fn advisory_summary(value: Option<&str>) -> String {
+    let Some(value) = value else {
+        return text("설명 없음");
+    };
+    if KOREAN.load(Ordering::Relaxed) {
+        return value.to_owned();
+    }
+    if let Some(rest) = value.strip_prefix("cargo audit 경고 ") {
+        return format!("cargo audit warning {rest}");
+    }
+    if let Some(rest) = value.strip_prefix("영향 범위: ") {
+        return format!("Affected versions: {rest}");
+    }
+    value.to_owned()
+}
+
+pub(super) fn status(value: &str) -> String {
+    if KOREAN.load(Ordering::Relaxed) {
+        return value.to_owned();
+    }
+    english_status(value)
+}
+
+fn english_status(value: &str) -> String {
+    for (source, target) in STATUS_TEMPLATES {
+        let parts = source.split("{}").collect::<Vec<_>>();
+        let Some(first) = parts.first() else {
+            continue;
+        };
+        let Some(mut rest) = value.strip_prefix(first) else {
+            continue;
+        };
+        let mut captures = Vec::new();
+        let mut valid = true;
+        for part in parts.iter().skip(1) {
+            if part.is_empty() {
+                captures.push(rest);
+                rest = "";
+            } else if let Some((capture, tail)) = rest.split_once(part) {
+                captures.push(capture);
+                rest = tail;
+            } else {
+                valid = false;
+                break;
+            }
+        }
+        if valid && rest.is_empty() {
+            let mut result = target.to_string();
+            for capture in captures {
+                result = result.replacen("{}", capture, 1);
+            }
+            return result;
+        }
+    }
+    text(value)
+}
+
+const STATUS_TEMPLATES: &[(&str, &str)] = &[
+    (
+        "확인 완료: 취약점 {}개, 요청 실패 {}건",
+        "Check complete: {} vulnerabilities, {} failed requests",
+    ),
+    (
+        "프로젝트 {}개에서 의존성 {}개를 찾았습니다",
+        "Scanned {} projects; found {} dependencies",
+    ),
+    (
+        "의존성 {}개 · 분석 오류 {}건",
+        "{} dependencies · {} scan errors",
+    ),
+    ("프로젝트 {}개를 등록했습니다", "Registered {} projects"),
+    (
+        "프로젝트 {}개를 모두 선택했습니다",
+        "Selected all {} projects",
+    ),
+    (
+        "프로젝트 {}개 등록을 삭제했습니다 (폴더는 유지됨)",
+        "Removed {} registrations (folders kept)",
+    ),
+    (
+        "프로젝트 {}개 업데이트 시작...",
+        "Starting updates for {} projects...",
+    ),
+    ("업데이트 중: {}", "Updating: {}"),
+    ("검증 실행 중: {} · {}", "Validating: {} · {}"),
+    (
+        "선택한 프로젝트 {}개의 검증을 실행 중...",
+        "Validating {} selected projects...",
+    ),
+    (
+        "프로젝트 검증 완료: 성공 {}개, 실패 {}개",
+        "Validation complete: {} passed, {} failed",
+    ),
+    (
+        "업데이트·검증 완료: 성공 {}개, 실패 {}개",
+        "Update and validation complete: {} passed, {} failed",
+    ),
+    (
+        "업데이트·검증 완료: 성공 {}개, 실패 {}개 · 중단 요청됨",
+        "Update and validation complete: {} passed, {} failed · stop requested",
+    ),
+    (
+        "업데이트한 프로젝트 재분석 오류 {}건",
+        "{} errors rescanning the updated project",
+    ),
+    (
+        "자동 검사 간격을 {}로 설정했습니다",
+        "Automatic check interval set to {}",
+    ),
+    ("설정 로드 실패: {}", "Failed to load settings: {}"),
+    ("설정 저장 실패: {}", "Failed to save settings: {}"),
+    ("선택 상태 저장 실패: {}", "Failed to save selection: {}"),
+    ("Commit 완료: {}", "Commit complete: {}"),
+    ("Commit 실패: {}", "Commit failed: {}"),
+    ("diff 조회 실패: {}", "Failed to load diff: {}"),
+];
+
+#[cfg(test)]
+#[path = "../tests/unit/i18n_tests.rs"]
+mod tests;
+
+pub(super) fn set_korean(value: bool) {
+    KOREAN.store(value, Ordering::Relaxed);
+}
+
+pub(super) fn text(value: impl AsRef<str>) -> String {
+    let value = value.as_ref();
+    if KOREAN.load(Ordering::Relaxed) {
+        return match value {
+            "Settings" => "설정",
+            "Security" => "보안",
+            "Git Diff" => "Git 변경 사항",
+            "Dashboard" => "개요",
+            _ => value,
+        }
+        .to_owned();
+    }
+    let mut translated = value.to_owned();
+    let mut entries = TRANSLATIONS.iter().collect::<Vec<_>>();
+    entries.sort_by_key(|(ko, _)| Reverse(ko.len()));
+    for (ko, en) in entries {
+        translated = translated.replace(ko, en);
+    }
+    translated
+}
+
+const TRANSLATIONS: &[(&str, &str)] = &[
+    ("프로젝트 전체", "Entire project"),
+    ("최신 버전 조회", "Latest version lookup"),
+    ("OSV 취약점 조회", "OSV vulnerability lookup"),
+    ("audit 응답 형식 오류", "Invalid audit response"),
+    ("audit 결과 파싱 실패", "Failed to parse audit results"),
+    ("audit 명령 실패", "Audit command failed"),
+    ("선택한", "Selected"),
+    (
+        "패키지를 프로젝트별로 업데이트하고 검증합니다. 실패·취소 시 manifest와 lock 파일을 복원합니다. 빌드 산출물과 스크립트 부수 효과는 복원하지 않습니다.",
+        "packages will be updated and validated per project. Manifest and lock files are restored on failure or cancellation. Build outputs and script side effects are not restored.",
+    ),
+    (
+        "라이브러리를 확인된 최신 버전으로 변경합니다. 실행 승인이 필요합니다.",
+        "libraries will be updated to the checked latest versions. Confirmation is required.",
+    ),
+    ("개가 발견되었습니다.", " found."),
+    ("초", " sec"),
+    ("개", ""),
+    ("건", ""),
+    ("다음 작업", "Next steps"),
+    ("프로젝트 현황", "Project overview"),
+    ("보안 현황", "Security overview"),
+    ("등록 프로젝트", "Registered projects"),
+    ("확인한 의존성", "Scanned dependencies"),
+    ("발견된 취약점", "Detected vulnerabilities"),
+    ("업데이트 가능", "Updates available"),
+    ("검사 진행 중", "Checking"),
+    ("검사 완료", "Check complete"),
+    ("검사 전", "Not checked"),
+    ("아직 검사하지 않음", "Never checked"),
+    ("마지막 검사", "Last checked"),
+    (
+        "Projects에서 하나 이상의 프로젝트를 선택하세요.",
+        "Select one or more projects in Projects.",
+    ),
+    (
+        "선택한 프로젝트의 Scan을 실행하세요.",
+        "Scan the selected projects.",
+    ),
+    (
+        "최신 버전 및 보안 검사 완료",
+        "Update and security checks complete",
+    ),
+    ("의존성 Scan 완료", "Dependency scan complete"),
+    (
+        "개를 찾았습니다. Dependencies에서 최신 버전 + OSV 검사를 실행하세요.",
+        " found. Run Check updates & security in Libraries.",
+    ),
+    ("프로젝트를 먼저 선택하세요", "Select projects first"),
+    ("커밋 메시지를 입력하세요", "Enter a commit message"),
+    (
+        "Git 변경 파일 조회에 실패했습니다",
+        "Failed to load Git changes",
+    ),
+    ("선택 없음", "Nothing selected"),
+    (
+        "프로젝트를 선택하고 Scan하세요.",
+        "Select and scan a project.",
+    ),
+    ("Unstage 완료", "Unstage complete"),
+    ("Stage 완료", "Stage complete"),
+    ("업데이트 트랜잭션", "Update transaction"),
+    ("업데이트 및 검증", "Update and validation"),
+    (
+        "프로젝트별 버전 확인 및 업데이트",
+        "Check and update versions per project",
+    ),
+    (
+        "작업 완료 또는 중단 처리 후 프로젝트 등록·삭제·선택·Scan을 변경할 수 있습니다.",
+        "Wait for the task to finish or stop before changing or scanning projects.",
+    ),
+    (
+        "일부 폴더를 읽지 못했습니다. 접근 권한과 경로를 확인한 뒤 폴더를 다시 등록하세요.",
+        "Some folders could not be read. Check paths and permissions, then register them again.",
+    ),
+    ("알 수 없음", "Unknown"),
+    ("먼저 의존성을 스캔하세요", "Scan dependencies first"),
+    (
+        "최신 버전과 취약점을 확인 중...",
+        "Checking latest versions and vulnerabilities...",
+    ),
+    ("먼저 프로젝트를 선택하세요", "Select projects first"),
+    (
+        "업데이트할 라이브러리를 먼저 선택하세요",
+        "Select libraries to update first",
+    ),
+    (
+        "선택한 프로젝트를 찾을 수 없습니다",
+        "The selected project could not be found",
+    ),
+    (
+        "검증할 프로젝트를 먼저 선택하세요",
+        "Select projects to validate first",
+    ),
+    ("프로젝트 검증을 중단했습니다", "Project validation stopped"),
+    (
+        "현재 검증 프로세스에 중단을 요청했습니다",
+        "Stop requested for the current validation process",
+    ),
+    (
+        "업데이트한 프로젝트의 의존성만 다시 읽었습니다",
+        "Reloaded dependencies for the updated project",
+    ),
+    (
+        "모든 프로젝트 선택을 해제했습니다",
+        "Deselected all projects",
+    ),
+    ("등록된 프로젝트가 없습니다", "No registered projects"),
+    (
+        "삭제할 프로젝트를 먼저 선택하세요",
+        "Select projects to remove first",
+    ),
+    (
+        "자동 검사 대기: 활성화된 프로젝트가 없습니다",
+        "Automatic checks paused: no enabled projects",
+    ),
+    (
+        "자동 검사 완료: 확인할 의존성이 없습니다",
+        "Automatic check complete: no dependencies to check",
+    ),
+    (
+        "예약된 최신 버전 + OSV 검사를 시작합니다",
+        "Starting scheduled update and OSV checks",
+    ),
+    ("자동 검사를 껐습니다", "Automatic checks disabled"),
+    ("준비됨", "Ready"),
+    (
+        "왼쪽 목록에서 취약점을 선택하세요. 영향 범위, 수정 버전과 보안 권고를 여기서 확인할 수 있습니다.",
+        "Select a vulnerability on the left to view affected versions, fixes and the advisory.",
+    ),
+    (
+        "검사가 완료되었으며 발견된 취약점이 없습니다.",
+        "Check complete. No vulnerabilities found.",
+    ),
+    (
+        "성공한 검사에서는 취약점이 없지만, 확인하지 못한 항목이 있습니다.",
+        "No vulnerabilities in completed checks. Some checks could not be completed.",
+    ),
+    (
+        "Dependencies에서 최신 버전 + OSV 검사를 실행하세요.",
+        "Run Check updates & security in Libraries.",
+    ),
+    (
+        "추가 설명이 제공되지 않았습니다.",
+        "No additional description provided.",
+    ),
+    (
+        "수정 버전 정보가 제공되지 않았습니다. 보안 권고를 확인하세요.",
+        "No fix version provided. Check the advisory.",
+    ),
+    (
+        "제공된 영향 범위 정보 없음",
+        "No affected version information provided",
+    ),
+    ("커밋 메시지 입력", "Enter a commit message"),
+    ("표시할 diff가 없습니다.", "No diff to display."),
+    ("파일을 선택하세요", "Select a file"),
+    ("관련 식별자", "Related identifiers"),
+    ("영향받는 버전", "Affected versions"),
+    ("수정 버전", "Fixed versions"),
+    ("별칭 없음", "No aliases"),
+    ("최신 버전", "Latest version"),
+    ("현재 버전", "Current version"),
+    ("전체 선택", "Select all"),
+    ("설정을 저장했습니다", "Settings saved"),
+    ("작업 진행 중", "Working"),
+    ("확인 완료", "Check complete"),
+    ("요청 실패", "Request failures"),
+    ("등록", "Registered"),
+    ("선택", "Selected"),
+    ("전체", "Total"),
+    ("성공", "Passed"),
+    ("실패", "Failed"),
+    ("명령", "Commands"),
+    ("취약점", "Vulnerabilities"),
+    ("의존성", "Dependencies"),
+    ("분", " min"),
+    (
+        "검사 주기와 프로젝트 탐색 방식을 설정하세요. 변경사항은 자동 저장됩니다.",
+        "Manage scanning and project discovery. Changes are saved automatically.",
+    ),
+    (
+        "라이브러리 최신 버전과 OSV 취약점을 주기적으로 확인합니다.",
+        "Periodically check for library updates and OSV vulnerabilities.",
+    ),
+    (
+        "활성화된 모든 등록 프로젝트를 다시 스캔합니다. 자동 검사를 꺼도 Dependencies에서 수동으로 검사할 수 있습니다.",
+        "Rescan all enabled projects. Manual checks remain available in Libraries.",
+    ),
+    (
+        "다른 드라이브나 마운트된 파일시스템으로 넘어가는 탐색을 제한합니다.",
+        "Prevent discovery from crossing into other drives or mounted filesystems.",
+    ),
+    (
+        "다음 폴더 등록부터 적용됩니다. 이미 등록한 프로젝트는 유지됩니다.",
+        "Applies to future folder registrations. Existing projects are kept.",
+    ),
+    (
+        "폴더를 등록할 때 하위 프로젝트를 찾는 범위를 설정합니다.",
+        "Choose how subprojects are discovered when registering folders.",
+    ),
+    (
+        "검사 간격 · 선택하면 자동 검사가 켜집니다",
+        "Check interval · selecting an interval enables automatic checks",
+    ),
+    (
+        "같은 파일시스템 안에서만 탐색",
+        "Stay on the same filesystem",
+    ),
+    ("프로젝트 폴더 탐색", "Project discovery"),
+    ("모든 프로젝트 선택", "Select all projects"),
+    ("전체 선택 해제", "Deselect all"),
+    ("선택 프로젝트 Scan", "Scan selected projects"),
+    ("선택 프로젝트 검증", "Validate selected projects"),
+    ("선택 항목 업데이트", "Update selected"),
+    ("최신 버전 + OSV 검사", "Check updates & security"),
+    ("업데이트 실행 승인", "Confirm update"),
+    ("선택 등록 삭제", "Remove selected"),
+    ("+ 폴더 등록", "+ Add folders"),
+    ("최신 버전 숨기기", "Hide up-to-date"),
+    ("검증 실행 중...", "Validating..."),
+    ("작업 진행중...", "Working..."),
+    ("처리 중...", "Working..."),
+    ("검증 중단", "Stop validation"),
+    ("검증 결과", "Validation results"),
+    ("새로고침", "Refresh"),
+    ("닫기", "Close"),
+    ("상세 설명", "Description"),
+    ("취약점 상세", "Vulnerability details"),
+    ("취약점 결과", "Vulnerabilities"),
+    ("보안 권고 원문 보기 ↗", "Open security advisory ↗"),
+    ("아직 불러온 라이브러리가 없습니다", "No libraries loaded"),
+    (
+        "프로젝트 탭에서 항목을 선택한 뒤 ‘선택 프로젝트 Scan’을 실행하세요.",
+        "Select projects and run Scan selected projects.",
+    ),
+    ("자동 검사 꺼짐", "Automatic checks disabled"),
+    ("마다 검사 중", " check interval"),
+    ("자동 검사", "Automatic checks"),
+    ("켜짐", "On"),
+    ("꺼짐", "Off"),
+    ("선택됨", "Selected"),
+    ("상세 보기 →", "View details →"),
+    ("설명 없음", "No description"),
+    ("공지 링크 없음", "No advisory link"),
+    ("확인 전", "Not checked"),
+    ("lock 없음", "No locked version"),
+    ("개요", "Overview"),
+    ("라이브러리", "Libraries"),
+    ("프로젝트", "Projects"),
+    ("보안", "Security"),
+    ("설정", "Settings"),
+    ("검사 실패", "Check failures"),
+    ("업데이트 실패", "Update failed"),
+    ("크레이트", "Crate"),
+];

@@ -349,5 +349,5 @@ fn cargo_finding(entry: &Value, warning_kind: Option<&str>) -> Result<AuditFindi
 }
 
 #[cfg(test)]
-#[path = "audit_test.rs"]
+#[path = "../tests/unit/audit_test.rs"]
 mod tests;

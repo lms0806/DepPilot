@@ -305,5 +305,5 @@ fn query_blocking_at(
 }
 
 #[cfg(test)]
-#[path = "osv_test.rs"]
+#[path = "../tests/unit/osv_test.rs"]
 mod tests;

@@ -411,7 +411,7 @@ impl Element for InputElement {
         let input = self.input.read(cx);
         let content = input.content.clone();
         let display: SharedString = if content.is_empty() {
-            "커밋 메시지 입력".into()
+            super::i18n::text("커밋 메시지 입력").into()
         } else {
             content.clone()
         };
