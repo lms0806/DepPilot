@@ -178,6 +178,9 @@ impl DepPilotView {
             validation_progress: None,
             validation_cancel: None,
         };
+        if !view.selected_projects.is_empty() {
+            view.scan_selected();
+        }
         view.restart_auto_check(cx);
         view
     }
