@@ -12,11 +12,12 @@ impl DepPilotView {
         let panel_height = viewport_height.sub(px(300.)).max(px(220.));
         let selected = self.vulnerabilities.iter().find(|finding| {
             self.expanded_vulnerabilities.contains(&format!(
-                "{}:{:?}:{}:{}",
+                "{}:{:?}:{}:{}:{:?}",
                 finding.project_id,
                 finding.crate_name,
                 finding.dependency_name,
-                finding.vulnerability.id
+                finding.vulnerability.id,
+                finding.current_version
             ))
         });
         let detail = selected.map_or_else(
@@ -47,11 +48,12 @@ impl DepPilotView {
                         || "security-detail-empty".to_owned(),
                         |finding| {
                             format!(
-                                "security-detail-{}-{:?}-{}-{}",
+                                "security-detail-{}-{:?}-{}-{}-{:?}",
                                 finding.project_id,
                                 finding.crate_name,
                                 finding.dependency_name,
-                                finding.vulnerability.id
+                                finding.vulnerability.id,
+                                finding.current_version
                             )
                         },
                     )))
@@ -151,11 +153,12 @@ impl DepPilotView {
         cx: &mut Context<Self>,
     ) -> gpui::Div {
         let key = format!(
-            "{}:{:?}:{}:{}",
+            "{}:{:?}:{}:{}:{:?}",
             finding.project_id,
             finding.crate_name,
             finding.dependency_name,
-            finding.vulnerability.id
+            finding.vulnerability.id,
+            finding.current_version
         );
         let expanded = self.expanded_vulnerabilities.contains(&key);
         let toggle_key = key.clone();
@@ -182,9 +185,14 @@ impl DepPilotView {
                             .items_center()
                             .gap_3()
                             .child(i18n::text(format!(
-                                "{} {}",
+                                "{} {} · {}",
                                 if expanded { "●" } else { "○" },
-                                finding.dependency_name
+                                finding.dependency_name,
+                                finding
+                                    .current_version
+                                    .as_deref()
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| i18n::text("알 수 없음"))
                             )))
                             .child(security_severity_badge(finding.vulnerability.severity, 1)),
                     )
@@ -223,7 +231,15 @@ impl DepPilotView {
                         .flex()
                         .items_center()
                         .justify_between()
-                        .child(div().text_xl().child(finding.dependency_name.clone()))
+                        .child(div().text_xl().child(format!(
+                                "{} · {}",
+                                finding.dependency_name,
+                                finding
+                                    .current_version
+                                    .as_deref()
+                                    .map(str::to_owned)
+                                    .unwrap_or_else(|| i18n::text("알 수 없음"))
+                            )))
                         .child(Self::button("닫기").on_click(cx.listener(|this, _, _, cx| {
                             this.expanded_vulnerabilities.clear();
                             this.security_text_selection = None;

@@ -7,6 +7,7 @@ use crate::osv::classify_severity;
 
 #[derive(Debug)]
 pub struct AuditFinding {
+    pub current_version: Option<String>,
     pub package_name: String,
     pub vulnerability: Vulnerability,
 }
@@ -129,6 +130,7 @@ pub fn parse_npm(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
                     .map(classify_severity)
                     .unwrap_or(fallback_severity);
                 findings.push(AuditFinding {
+                    current_version: None,
                     package_name: package_name.clone(),
                     vulnerability: Vulnerability {
                         id,
@@ -157,6 +159,7 @@ pub fn parse_npm(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
         }
         if !added {
             findings.push(AuditFinding {
+                current_version: None,
                 package_name: package_name.clone(),
                 vulnerability: Vulnerability {
                     id: format!("npm-audit-{package_name}"),
@@ -215,7 +218,17 @@ fn parse_advisories(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
                 .map(str::to_owned)
                 .into_iter()
                 .collect();
+            let mut versions = advisory
+                .get("findings")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|finding| finding.get("version").and_then(Value::as_str))
+                .collect::<Vec<_>>();
+            versions.sort_unstable();
+            versions.dedup();
             Ok(AuditFinding {
+                current_version: (!versions.is_empty()).then(|| versions.join(", ")),
                 package_name,
                 vulnerability: Vulnerability {
                     id: advisory_id,
@@ -321,6 +334,10 @@ fn cargo_finding(entry: &Value, warning_kind: Option<&str>) -> Result<AuditFindi
         |kind| format!("cargo audit 경고 ({kind}): {title}"),
     );
     Ok(AuditFinding {
+        current_version: entry
+            .pointer("/package/version")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
         package_name,
         vulnerability: Vulnerability {
             id: id.to_owned(),

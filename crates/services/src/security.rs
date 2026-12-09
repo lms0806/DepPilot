@@ -169,6 +169,7 @@ impl SecurityScanService {
                 vulnerabilities
                     .into_iter()
                     .map(|vulnerability| SecurityFinding {
+                        current_version: row.dependency.current_version.clone(),
                         project_id: row.project_id.clone(),
                         project_name: row.project_name.clone(),
                         crate_name: row.crate_name.clone(),
@@ -189,6 +190,7 @@ impl SecurityScanService {
                 match backend.npm_audit(&project.path, manager) {
                     Ok(audit_findings) => {
                         found.extend(audit_findings.into_iter().map(|finding| SecurityFinding {
+                            current_version: finding.current_version,
                             project_id: project.id.clone(),
                             project_name: project.name.clone(),
                             crate_name: None,
@@ -210,6 +212,7 @@ impl SecurityScanService {
                 match backend.cargo_audit(&project.path) {
                     Ok(audit_findings) => {
                         found.extend(audit_findings.into_iter().map(|finding| SecurityFinding {
+                            current_version: finding.current_version,
                             project_id: project.id.clone(),
                             project_name: project.name.clone(),
                             crate_name: None,
@@ -229,11 +232,32 @@ impl SecurityScanService {
             }
         }
         let mut seen = HashSet::new();
+        let versioned = found
+            .iter()
+            .filter(|finding| finding.current_version.is_some())
+            .map(|finding| {
+                (
+                    finding.project_id.clone(),
+                    finding.dependency_name.clone(),
+                    finding.vulnerability.id.clone(),
+                )
+            })
+            .collect::<HashSet<_>>();
         found.retain(|finding| {
+            if finding.current_version.is_none()
+                && versioned.contains(&(
+                    finding.project_id.clone(),
+                    finding.dependency_name.clone(),
+                    finding.vulnerability.id.clone(),
+                ))
+            {
+                return false;
+            }
             seen.insert((
                 finding.project_id.clone(),
                 finding.dependency_name.clone(),
                 finding.vulnerability.id.clone(),
+                finding.current_version.clone(),
             ))
         });
         found.sort_by(|left, right| {

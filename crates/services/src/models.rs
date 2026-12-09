@@ -16,6 +16,7 @@ pub struct DependencyRow {
 
 #[derive(Clone)]
 pub struct SecurityFinding {
+    pub current_version: Option<String>,
     pub project_id: String,
     pub project_name: String,
     pub crate_name: Option<String>,

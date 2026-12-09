@@ -85,6 +85,7 @@ impl SecurityBackend for FakeSecurity {
             return Err("npm audit failed".into());
         }
         Ok(vec![AuditFinding {
+            current_version: None,
             package_name: "ok".into(),
             vulnerability: vulnerability("shared", Severity::High),
         }])
@@ -94,6 +95,7 @@ impl SecurityBackend for FakeSecurity {
             return Err("cargo audit failed".into());
         }
         Ok(vec![AuditFinding {
+            current_version: None,
             package_name: "transitive".into(),
             vulnerability: vulnerability("critical", Severity::Critical),
         }])
