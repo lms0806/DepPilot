@@ -11,5 +11,5 @@ pub use dependency::{
     summarize_updates,
 };
 pub use package_manager::{PackageManager, PackageManagerError, detect_package_manager};
-pub use project::{DetectedProject, ProjectScanner, ScanOptions};
+pub use project::{DetectedProject, ProjectScanner, ScanOptions, ScanReport, ScanWarning};
 pub use vulnerability::{Severity, Vulnerability};

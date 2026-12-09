@@ -17,11 +17,16 @@ impl DepPilotView {
             if let Ok(Ok(Some(paths))) = receiver.await {
                 let _ = view.update(cx, |this, cx| {
                     let mut added: usize = 0;
+                    this.scan_warnings.clear();
                     for path in paths {
                         added = added.saturating_add(this.register_path(&path));
                     }
                     this.save();
                     this.status = format!("프로젝트 {added}개를 등록했습니다");
+                    if !this.scan_warnings.is_empty() {
+                        this.status
+                            .push_str(&format!(" · 폴더 탐색 오류 {}건", this.scan_warnings.len()));
+                    }
                     cx.notify();
                 });
             }
@@ -29,12 +34,15 @@ impl DepPilotView {
         .detach();
     }
     pub(super) fn register_path(&mut self, root: &Path) -> usize {
-        let detected = ProjectScanner::new(ScanOptions::default()).scan(root);
+        let report = ProjectScanner::new(ScanOptions::default()).scan_with_report(root);
+        let had_warnings = !report.warnings.is_empty();
+        self.scan_warnings.extend(report.warnings);
+        let detected = report.projects;
         let detected_from = root
             .file_name()
             .and_then(|name| name.to_str())
             .map(str::to_owned);
-        let paths: Vec<_> = if detected.is_empty() {
+        let paths: Vec<_> = if detected.is_empty() && !had_warnings {
             vec![root.to_path_buf()]
         } else {
             detected.into_iter().map(|p| p.path).collect()
@@ -565,6 +573,20 @@ impl DepPilotView {
                     ),
             )
             .child(list)
+            .when(!self.scan_warnings.is_empty(), |content| {
+                content.child(
+                    div()
+                        .p_3()
+                        .rounded_md()
+                        .bg(rgb(0x4c1d1d))
+                        .child("일부 폴더를 읽지 못했습니다. 접근 권한과 경로를 확인한 뒤 폴더를 다시 등록하세요.")
+                        .children(self.scan_warnings.iter().map(|warning| {
+                            div().mt_2().text_sm().child(format!(
+                                "{}: {}", warning.path.display(), warning.message
+                            ))
+                        })),
+                )
+            })
             .child(
                 div()
                     .flex()

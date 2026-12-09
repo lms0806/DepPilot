@@ -134,6 +134,32 @@ fn missing_root_has_no_false_positive_projects() {
     );
 }
 
+#[test]
+fn reports_missing_root_with_its_path_and_reason() {
+    let directory = tempfile::tempdir().unwrap();
+    let missing = directory.path().join("missing");
+    let report = ProjectScanner::new(Default::default()).scan_with_report(&missing);
+
+    assert!(report.projects.is_empty());
+    assert_eq!(report.warnings.len(), 1);
+    assert_eq!(report.warnings[0].path, missing);
+    assert!(!report.warnings[0].message.is_empty());
+}
+
+#[test]
+fn successful_scan_report_contains_projects_without_warnings() {
+    let directory = tempfile::tempdir().unwrap();
+    write_npm_project(directory.path());
+    let report = ProjectScanner::new(Default::default()).scan_with_report(directory.path());
+
+    assert_eq!(report.projects.len(), 1);
+    assert_eq!(
+        report.projects[0].path,
+        directory.path().canonicalize().unwrap()
+    );
+    assert!(report.warnings.is_empty());
+}
+
 #[cfg(unix)]
 #[test]
 fn does_not_follow_nested_symlinks_by_default() {

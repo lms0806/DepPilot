@@ -16,6 +16,17 @@ pub struct DetectedProject {
 pub struct ScanOptions {
     pub max_depth: usize,
 }
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScanWarning {
+    pub path: PathBuf,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ScanReport {
+    pub projects: Vec<DetectedProject>,
+    pub warnings: Vec<ScanWarning>,
+}
 impl Default for ScanOptions {
     fn default() -> Self {
         Self { max_depth: 8 }
@@ -29,14 +40,29 @@ impl ProjectScanner {
         Self { options }
     }
     pub fn scan(&self, root: &Path) -> Vec<DetectedProject> {
+        self.scan_with_report(root).projects
+    }
+    pub fn scan_with_report(&self, root: &Path) -> ScanReport {
         let mut found: HashMap<PathBuf, DetectedProject> = HashMap::new();
+        let mut warnings = Vec::new();
         for entry in WalkDir::new(root)
             .max_depth(self.options.max_depth)
             .into_iter()
             .filter_entry(allowed)
-            .filter_map(Result::ok)
-            .filter(|e| e.file_type().is_file())
         {
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(error) => {
+                    warnings.push(ScanWarning {
+                        path: error.path().unwrap_or(root).to_path_buf(),
+                        message: error.to_string(),
+                    });
+                    continue;
+                }
+            };
+            if !entry.file_type().is_file() {
+                continue;
+            }
             let Some(parent) = entry.path().parent() else {
                 continue;
             };
@@ -70,7 +96,10 @@ impl ProjectScanner {
             });
         }
         found.sort_by(|a, b| a.path.cmp(&b.path));
-        found
+        ScanReport {
+            projects: found,
+            warnings,
+        }
     }
 }
 fn allowed(entry: &DirEntry) -> bool {
