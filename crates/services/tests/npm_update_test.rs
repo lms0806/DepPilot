@@ -14,6 +14,7 @@ use std::{
 
 fn selected() -> Vec<SelectedUpdate> {
     vec![SelectedUpdate {
+        current_version: None,
         name: "demo".into(),
         version: "2.0.0".into(),
         kind: DependencyKind::Direct,

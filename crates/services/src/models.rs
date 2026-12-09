@@ -42,6 +42,7 @@ pub struct RequestFailure {
 }
 
 pub struct SelectedUpdate {
+    pub current_version: Option<String>,
     pub name: String,
     pub version: String,
     pub kind: DependencyKind,

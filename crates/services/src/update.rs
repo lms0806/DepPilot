@@ -32,6 +32,7 @@ impl UpdatePlanner {
                     .as_ref()
                     .ok_or_else(|| "먼저 최신 버전 + OSV 검사를 실행하세요".to_owned())?;
                 Ok(SelectedUpdate {
+                    current_version: row.dependency.current_version.clone(),
                     name: row.dependency.name.clone(),
                     version: version.clone(),
                     kind: row.dependency.kind,
@@ -237,17 +238,30 @@ fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
         };
         let package = format!("{}@{}", update.name, update.version);
         if update.cargo_workspace {
+            let current_version = update.current_version.as_deref().ok_or_else(|| {
+                format!(
+                    "{}의 현재 버전을 확인할 수 없습니다. 다시 Scan하세요",
+                    update.name
+                )
+            })?;
+            let current_package = format!("{}@{current_version}", update.name);
             update_workspace_dependency(manifest_path, &update.name, &update.version)?;
             let mut command = hidden_command("cargo");
             command
                 .arg("update")
                 .arg("-p")
-                .arg(&update.name)
+                .arg(&current_package)
                 .arg("--precise")
                 .arg(&update.version)
                 .arg("--manifest-path")
                 .arg(manifest_path);
-            run_update_command(command, &format!("cargo update -p {}", update.name))?;
+            run_update_command(
+                command,
+                &format!(
+                    "cargo update -p {current_package} --precise {}",
+                    update.version
+                ),
+            )?;
             continue;
         }
         let mut command = hidden_command("cargo");
