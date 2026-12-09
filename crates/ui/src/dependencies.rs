@@ -353,30 +353,15 @@ impl DepPilotView {
                 .unwrap_or("lock 없음");
             let latest = row.latest.as_deref().unwrap_or("확인 전");
             let update_kind = dependency_update_kind(row);
-            let (mut background, badge) = match update_kind {
+            let (_, badge) = match update_kind {
                 UpdateKind::Major => (rgb(0x3f1d2e), Some(("MAJOR", rgb(0xef4444)))),
                 UpdateKind::Minor => (rgb(0x332e16), Some(("MINOR", rgb(0xf59e0b)))),
                 UpdateKind::Patch => (rgb(0x12352b), Some(("PATCH", rgb(0x22c55e)))),
                 UpdateKind::PreRelease => (rgb(0x302557), Some(("PRE", rgb(0xa78bfa)))),
                 _ => (rgb(0x0f172a), None),
             };
-            if selected {
-                background = rgb(0x1e3a5f);
-            }
-            let mut version = div().flex().items_center().gap_2();
-            if let Some((label, color)) = badge {
-                version = version.child(
-                    div()
-                        .px_2()
-                        .py_1()
-                        .rounded_md()
-                        .bg(color)
-                        .text_color(rgb(0xffffff))
-                        .text_sm()
-                        .child(label),
-                );
-            }
-            version = version.child(format!("{current}  →  {latest}"));
+            let background = rgb(if selected { 0x1e3a5f } else { 0x111827 });
+            let version = dependency_version_columns(current, latest, badge);
             list = list.child(
                 div()
                     .id(("dependency", row_index))
@@ -388,9 +373,12 @@ impl DepPilotView {
                     .border_b_1()
                     .border_color(rgb(0x334155))
                     .cursor_pointer()
+                    .hover(|style| style.bg(rgb(0x1e293b)))
                     .child(
                         div()
                             .flex()
+                            .flex_1()
+                            .min_w_0()
                             .items_center()
                             .gap_2()
                             .child(if selected { "☑" } else { "☐" })
@@ -424,7 +412,9 @@ impl DepPilotView {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_2xl().child("Dependencies"))
+                    .flex_wrap().gap_3()
+                    .child(div().flex().flex_col().gap_1().child(div().text_2xl().child("라이브러리"))
+                        .child(div().text_sm().text_color(rgb(0x94a3b8)).child(format!("의존성 {}개 · 프로젝트별 버전 확인 및 업데이트", self.dependencies.len()))))
                     .child(div().child(format!("{}개 선택", self.selected_dependencies.len())))
                     .child(
                         div()
@@ -452,11 +442,12 @@ impl DepPilotView {
                                 cx.notify();
                             })),
                     )
-                    .child(div().flex().gap_2().child(
+                    .child(div().flex().flex_wrap().gap_2().child(
                         Self::button(if self.busy { "처리 중..." } else { "최신 버전 + OSV 검사" })
                             .on_click(cx.listener(|this, _, _, cx| { if !this.busy { this.check_network(cx); cx.notify(); } })),
                     ).child(
                         Self::button("선택 항목 업데이트")
+                            .bg(rgb(0x2563eb))
                             .on_click(cx.listener(|this, _, _, cx| { if !this.busy { this.prepare_upgrade(); cx.notify(); } })),
                     )),
             )
@@ -466,8 +457,51 @@ impl DepPilotView {
                     .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
             ))
             .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(format!("업데이트 실패 · {error}"))))
+            .when(self.dependencies.is_empty(), |content| content.child(div().p_6().rounded_lg().bg(rgb(0x1e293b))
+                .child("아직 불러온 라이브러리가 없습니다")
+                .child(div().mt_2().text_sm().text_color(rgb(0x94a3b8)).child("프로젝트 탭에서 항목을 선택한 뒤 ‘선택 프로젝트 Scan’을 실행하세요."))))
             .child(list)
     }
+}
+
+fn dependency_version_columns(
+    current: &str,
+    latest: &str,
+    badge: Option<(&'static str, gpui::Rgba)>,
+) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .justify_end()
+        .gap_2()
+        .w(px(340.))
+        .flex_shrink_0()
+        .when_some(badge, |content, (label, color)| {
+            content.child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .rounded_md()
+                    .bg(color)
+                    .text_sm()
+                    .child(label),
+            )
+        })
+        .child(
+            div()
+                .w(px(100.))
+                .text_sm()
+                .text_color(rgb(0x94a3b8))
+                .child(current.to_owned()),
+        )
+        .child("→")
+        .child(
+            div()
+                .w(px(100.))
+                .text_sm()
+                .text_color(rgb(0xe2e8f0))
+                .child(latest.to_owned()),
+        )
 }
 
 pub(super) fn dependency_update_kind(row: &DependencyRow) -> UpdateKind {

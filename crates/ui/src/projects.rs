@@ -577,11 +577,14 @@ impl DepPilotView {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_2xl().child("Projects"))
+                    .flex_wrap().gap_3()
+                    .child(div().flex().flex_col().gap_1()
+                        .child(div().text_2xl().child("프로젝트"))
+                        .child(div().text_sm().text_color(rgb(0x94a3b8)).child(format!("등록 {}개 · 선택 {}개", self.config.projects.len(), self.selected_projects.len()))))
                     .child(
                         div()
                             .flex()
-                            .gap_2()
+                            .gap_2().flex_wrap()
                             .child(
                                 Self::button(if all_selected {
                                     "전체 선택 해제"
@@ -604,8 +607,8 @@ impl DepPilotView {
                                     .px_3()
                                     .py_2()
                                     .rounded_md()
-                                    .bg(rgb(0xb91c1c))
-                                    .hover(|style| style.bg(rgb(0x991b1b)))
+                                    .bg(rgb(0x1e293b)).text_color(rgb(0xfca5a5))
+                                    .hover(|style| style.bg(rgb(0x4c1d1d)))
                                     .cursor_pointer()
                                     .child("선택 등록 삭제")
                                     .on_click(cx.listener(|this, _, _, cx| {

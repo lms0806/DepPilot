@@ -8,8 +8,10 @@ impl DepPilotView {
             .px_3()
             .py_2()
             .rounded_md()
-            .bg(rgb(0x2563eb))
-            .hover(|s| s.bg(rgb(0x1d4ed8)))
+            .border_1()
+            .border_color(rgb(0x334155))
+            .bg(rgb(0x1e293b))
+            .hover(|s| s.bg(rgb(0x334155)))
             .cursor_pointer()
             .child(label)
     }
@@ -25,7 +27,15 @@ impl DepPilotView {
             .py_2()
             .rounded_md()
             .cursor_pointer()
-            .when(self.page == page, |s| s.bg(rgb(0x1e293b)))
+            .border_l_2()
+            .border_color(rgb(if self.page == page {
+                0x60a5fa
+            } else {
+                0x111827
+            }))
+            .when(self.page == page, |s| {
+                s.bg(rgb(0x1e3a5f)).text_color(rgb(0xbfdbfe))
+            })
             .hover(|s| s.bg(rgb(0x1e293b)))
             .child(label)
             .on_click(cx.listener(move |this, _, _, cx| {

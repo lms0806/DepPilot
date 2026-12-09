@@ -301,31 +301,55 @@ impl Render for DepPilotView {
                     .flex()
                     .flex_col()
                     .gap_2()
-                    .child(div().text_2xl().mb_4().child("DepPilot"))
-                    .child(self.nav(Page::Dashboard, "Dashboard", cx))
-                    .child(self.nav(Page::Projects, "Projects", cx))
-                    .child(self.nav(Page::Dependencies, "Dependencies", cx))
-                    .child(self.nav(Page::Security, "Security", cx))
+                    .child(div().text_2xl().mt_2().child("DepPilot"))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(0x64748b))
+                            .mb_4()
+                            .child("PROJECT WORKSPACE"),
+                    )
+                    .child(self.nav(Page::Dashboard, "개요", cx))
+                    .child(self.nav(Page::Projects, "프로젝트", cx))
+                    .child(self.nav(Page::Dependencies, "라이브러리", cx))
+                    .child(self.nav(Page::Security, "보안", cx))
                     .child(self.nav(Page::Git, "Git", cx))
-                    .child(self.nav(Page::Settings, "Settings", cx)),
+                    .child(self.nav(Page::Settings, "설정", cx)),
             )
             .child(
                 div()
-                    .id("content-scroll")
                     .flex_1()
+                    .min_w_0()
                     .h_full()
-                    .p_6()
-                    .overflow_y_scroll()
-                    .child(content)
+                    .flex()
+                    .flex_col()
                     .child(
                         div()
-                            .mt_6()
-                            .pt_3()
+                            .id("content-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .p_6()
+                            .overflow_y_scroll()
+                            .child(content),
+                    )
+                    .child(
+                        div()
+                            .px_6()
+                            .py_3()
+                            .bg(rgb(0x111827))
                             .border_t_1()
                             .border_color(rgb(0x334155))
                             .text_sm()
                             .text_color(rgb(0x94a3b8))
-                            .child(self.status.clone()),
+                            .child(format!(
+                                "{}  {}",
+                                if self.busy {
+                                    "◌ 작업 진행 중 ·"
+                                } else {
+                                    "●"
+                                },
+                                self.status
+                            )),
                     ),
             )
     }
