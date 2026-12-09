@@ -81,8 +81,14 @@ fn max_depth_controls_descent_at_the_manifest_boundary() {
     let nested = directory.path().join("nested");
     write_npm_project(&nested);
 
-    let too_shallow = ProjectScanner::new(ScanOptions { max_depth: 1 });
-    let exact_depth = ProjectScanner::new(ScanOptions { max_depth: 2 });
+    let too_shallow = ProjectScanner::new(ScanOptions {
+        max_depth: 1,
+        ..Default::default()
+    });
+    let exact_depth = ProjectScanner::new(ScanOptions {
+        max_depth: 2,
+        ..Default::default()
+    });
 
     assert!(too_shallow.scan(directory.path()).is_empty());
     assert_eq!(

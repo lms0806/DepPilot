@@ -15,6 +15,7 @@ pub struct DetectedProject {
 #[derive(Debug, Clone)]
 pub struct ScanOptions {
     pub max_depth: usize,
+    pub same_file_system: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScanWarning {
@@ -29,7 +30,10 @@ pub struct ScanReport {
 }
 impl Default for ScanOptions {
     fn default() -> Self {
-        Self { max_depth: 8 }
+        Self {
+            max_depth: 8,
+            same_file_system: false,
+        }
     }
 }
 pub struct ProjectScanner {
@@ -47,6 +51,7 @@ impl ProjectScanner {
         let mut warnings = Vec::new();
         for entry in WalkDir::new(root)
             .max_depth(self.options.max_depth)
+            .same_file_system(self.options.same_file_system)
             .into_iter()
             .filter_entry(allowed)
         {

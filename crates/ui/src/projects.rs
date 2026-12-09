@@ -34,7 +34,11 @@ impl DepPilotView {
         .detach();
     }
     pub(super) fn register_path(&mut self, root: &Path) -> usize {
-        let report = ProjectScanner::new(ScanOptions::default()).scan_with_report(root);
+        let report = ProjectScanner::new(ScanOptions {
+            same_file_system: self.config.settings.same_file_system,
+            ..ScanOptions::default()
+        })
+        .scan_with_report(root);
         let had_warnings = !report.warnings.is_empty();
         self.scan_warnings.extend(report.warnings);
         let detected = report.projects;

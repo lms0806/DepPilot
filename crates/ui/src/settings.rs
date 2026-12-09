@@ -28,6 +28,19 @@ impl DepPilotView {
             .flex_col()
             .gap_4()
             .child(div().text_2xl().child("Settings"))
+            .child(
+                Self::button(if self.config.settings.same_file_system {
+                    "폴더 탐색: 다른 파일시스템으로 이동 제한 켜짐"
+                } else {
+                    "폴더 탐색: 다른 파일시스템으로 이동 제한 꺼짐"
+                })
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.config.settings.same_file_system = !this.config.settings.same_file_system;
+                    this.save();
+                    cx.notify();
+                })),
+            )
+            .child("다음 폴더 등록부터 적용됩니다. 켜면 다른 파일시스템의 하위 폴더를 탐색하지 않습니다. 기존 등록은 유지됩니다.")
             .child(format!(
                 "최신 버전 + OSV 자동 검사: {}",
                 if self.config.settings.auto_scan {
