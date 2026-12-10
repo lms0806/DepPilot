@@ -42,7 +42,7 @@ fn default_check_on_startup() -> bool {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            check_on_startup: false,
+            check_on_startup: default_check_on_startup(),
             language: Language::English,
             same_file_system: false,
             auto_scan: true,

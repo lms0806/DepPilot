@@ -223,19 +223,32 @@ fn language_defaults_to_english_and_persists_korean() {
     );
 }
 #[test]
-fn startup_check_defaults_enabled_and_persists_disabled() {
+fn startup_check_defaults_disabled_and_persists_enabled() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("config.json");
     fs::write(&path, "{}").unwrap();
     let mut config = AppConfig::load(&path).unwrap();
     assert!(
-        config.settings.check_on_startup,
-        "Startup checks should be enabled by default"
+        !config.settings.check_on_startup,
+        "Startup checks should be disabled by default"
     );
-    config.settings.check_on_startup = false;
-    config.save(&path).unwrap();
+    // A settings object saved before this option existed uses the same default.
+    let mut legacy = serde_json::to_value(&config).unwrap();
+    legacy
+        .get_mut("settings")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("check_on_startup");
+    fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
     assert!(
         !AppConfig::load(&path).unwrap().settings.check_on_startup,
-        "Disabled startup checks should persist"
+        "Missing option should default to disabled"
+    );
+    config.settings.check_on_startup = true;
+    config.save(&path).unwrap();
+    assert!(
+        AppConfig::load(&path).unwrap().settings.check_on_startup,
+        "Enabled startup checks should persist"
     );
 }
