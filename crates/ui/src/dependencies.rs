@@ -72,9 +72,6 @@ impl DepPilotView {
         .detach();
     }
     pub(super) fn toggle_hide_up_to_date(&mut self) {
-        if self.operation.is_busy() {
-            return;
-        }
         self.hide_up_to_date_dependencies = !self.hide_up_to_date_dependencies;
         if self.hide_up_to_date_dependencies {
             let hidden = self
