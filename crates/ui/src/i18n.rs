@@ -272,6 +272,7 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("업데이트 가능", "Updates available"),
     ("검사 진행 중", "Checking"),
     ("검사 완료", "Check complete"),
+    ("일부 검사 미완료", "Some checks incomplete"),
     ("검사 전", "Not checked"),
     ("아직 검사하지 않음", "Never checked"),
     ("마지막 검사", "Last checked"),
@@ -497,6 +498,15 @@ const TRANSLATIONS: &[(&str, &str)] = &[
     ("보안", "Security"),
     ("설정", "Settings"),
     ("검사 실패", "Check failures"),
+    ("생략된 검사", "Skipped checks"),
+    (
+        "설치 버전을 확인할 수 없어 OSV 검사를 생략했습니다",
+        "OSV check skipped because the installed version is unknown",
+    ),
+    (
+        "패키지 관리자를 확인할 수 없어 audit를 생략했습니다",
+        "Audit skipped because the package manager is unknown",
+    ),
     ("업데이트 실패", "Update failed"),
     ("크레이트", "Crate"),
 ];

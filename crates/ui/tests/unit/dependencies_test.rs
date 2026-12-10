@@ -29,4 +29,10 @@ fn selection_identity_uses_project_id_and_dependency_kind() {
     other = row;
     other.dependency.kind = DependencyKind::Development;
     assert_ne!(key, dependency_selection_key(&other));
+    other.dependency.kind = DependencyKind::Direct;
+    other.manifest_path = Some("member/Cargo.toml".into());
+    assert_ne!(key, dependency_selection_key(&other));
+    other.manifest_path = None;
+    other.cargo_workspace = true;
+    assert_ne!(key, dependency_selection_key(&other));
 }

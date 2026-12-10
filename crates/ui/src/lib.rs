@@ -6,7 +6,10 @@ use deppilot_core::{
     summarize_updates,
 };
 use deppilot_services::{
-    models::{DependencyRow, ProjectUpgradePlan, RequestFailure, SecurityFinding},
+    models::{
+        DependencyIdentity, DependencyRow, ProjectUpgradePlan, RequestFailure, ScanCheck,
+        ScanStatus, SecurityFinding,
+    },
     scan,
     security::SecurityScanService,
     update::{UpdateExecutor, UpdatePlanner},
@@ -75,6 +78,7 @@ pub struct DepPilotView {
     vulnerabilities: Vec<SecurityFinding>,
     request_failures: Vec<RequestFailure>,
     security_checked: bool,
+    scan_checks: Vec<ScanCheck>,
     git_status: Option<GitStatus>,
     git_diff: String,
     git_diff_staged: bool,
@@ -84,7 +88,7 @@ pub struct DepPilotView {
     status: String,
     scan_warnings: Vec<deppilot_core::ScanWarning>,
     operation: OperationController,
-    selected_dependencies: HashSet<String>,
+    selected_dependencies: HashSet<DependencyIdentity>,
     update_target: UpdateTarget,
     target_version_input: Entity<CommitInput>,
     prepared_upgrade_plans: Vec<ProjectUpgradePlan>,
@@ -143,6 +147,7 @@ impl DepPilotView {
             vulnerabilities: vec![],
             request_failures: vec![],
             security_checked: false,
+            scan_checks: Vec::new(),
             git_status: None,
             git_diff: String::new(),
             git_diff_staged: false,

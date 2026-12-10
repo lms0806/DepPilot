@@ -489,6 +489,35 @@ impl DepPilotView {
                     ),
             );
         }
+        let skipped_checks = self
+            .scan_checks
+            .iter()
+            .filter_map(|check| {
+                if let ScanStatus::Skipped { reason } = &check.status {
+                    Some((check, reason))
+                } else {
+                    None
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut skipped = div().flex().flex_col().gap_2();
+        for (check, reason) in &skipped_checks {
+            let dependency = check
+                .dependency
+                .as_ref()
+                .map_or("", |identity| identity.name.as_str());
+            skipped = skipped.child(
+                div()
+                    .p_3()
+                    .rounded_md()
+                    .bg(rgb(0x4c2f16))
+                    .child(i18n::text(format!(
+                        "{} · {} · {}",
+                        check.project_name, dependency, check.request
+                    )))
+                    .child(div().mt_1().text_sm().child(i18n::text(reason.as_str()))),
+            );
+        }
         div()
             .flex()
             .flex_col()
@@ -502,7 +531,10 @@ impl DepPilotView {
                 div().child(i18n::text(
                     "Dependencies에서 최신 버전 + OSV 검사를 실행하세요.",
                 ))
-            } else if self.vulnerabilities.is_empty() && self.request_failures.is_empty() {
+            } else if self.vulnerabilities.is_empty()
+                && self.request_failures.is_empty()
+                && skipped_checks.is_empty()
+            {
                 div()
                     .p_3()
                     .rounded_md()
@@ -530,6 +562,11 @@ impl DepPilotView {
                         self.request_failures.len()
                     ))))
                     .child(failures)
+            })
+            .when(!skipped_checks.is_empty(), |content| {
+                content
+                    .child(div().text_xl().child(i18n::text("생략된 검사")))
+                    .child(skipped)
             })
     }
 }

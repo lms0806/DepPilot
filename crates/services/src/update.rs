@@ -6,7 +6,9 @@ use crate::{
 use deppilot_core::{
     DependencyKind, Ecosystem, PackageManager, detect_package_manager, git, process::hidden_command,
 };
-use deppilot_integrations::{npm, transaction, validation::ProjectValidationResult};
+use deppilot_integrations::{
+    npm, process::ProcessRunner, transaction, validation::ProjectValidationResult,
+};
 use deppilot_storage::config::RegisteredProject;
 use std::{
     fs,
@@ -204,13 +206,7 @@ fn verify_pinned_versions(plan: &ProjectUpgradePlan) -> Result<(), String> {
     for update in plan.updates.iter().filter(|update| update.pin_version) {
         let installed = rows
             .iter()
-            .find(|row| {
-                row.dependency.name == update.name
-                    && row.dependency.ecosystem == update.ecosystem
-                    && row.dependency.kind == update.kind
-                    && row.manifest_path == update.manifest_path
-                    && row.cargo_workspace == update.cargo_workspace
-            })
+            .find(|row| row.identity().matches_update(update))
             .and_then(|row| row.dependency.current_version.as_deref());
         if installed != Some(update.version.as_str()) {
             return Err(format!(
@@ -388,16 +384,12 @@ fn update_workspace_dependency(
         .map_err(|error| format!("{} 저장 실패: {error}", manifest_path.display()))
 }
 
-fn run_update_command(mut command: Command, description: &str) -> Result<(), String> {
-    let output = command
-        .output()
+fn run_update_command(command: Command, description: &str) -> Result<(), String> {
+    let output = ProcessRunner::run(command, &AtomicBool::new(false))
         .map_err(|error| format!("{description}: {error}"))?;
-    if output.status.success() {
+    if output.success {
         Ok(())
     } else {
-        Err(format!(
-            "{description}: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ))
+        Err(format!("{description}: {}", output.output.trim()))
     }
 }

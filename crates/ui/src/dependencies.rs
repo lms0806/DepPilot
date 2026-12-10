@@ -16,6 +16,7 @@ impl DepPilotView {
         self.security_checked = false;
         self.status = "최신 버전과 취약점을 확인 중...".into();
         self.request_failures.clear();
+        self.scan_checks.clear();
         let rows = self.dependencies.clone();
         let audit_projects = self
             .selected_projects
@@ -46,10 +47,12 @@ impl DepPilotView {
             });
             let mut result = task.await;
             result.failures.extend(latest.failures);
+            result.checks.extend(latest.checks);
             let _ = view.update(cx, |this, cx| {
                 this.dependencies = result.dependencies;
                 this.vulnerabilities = result.findings;
                 this.request_failures = result.failures;
+                this.scan_checks = result.checks;
                 this.security_checked = true;
                 this.operation.finish();
                 this.config.settings.last_scan_unix_seconds = SystemTime::now()
@@ -514,16 +517,8 @@ pub(super) fn dependency_update_kind(row: &DependencyRow) -> UpdateKind {
         _ => UpdateKind::Unknown,
     }
 }
-pub(super) fn dependency_selection_key(row: &DependencyRow) -> String {
-    format!(
-        "{}:{:?}:{:?}:{:?}:{:?}:{}",
-        row.project_id,
-        row.manifest_path,
-        row.crate_name,
-        row.dependency.ecosystem,
-        row.dependency.kind,
-        row.dependency.name
-    )
+pub(super) fn dependency_selection_key(row: &DependencyRow) -> DependencyIdentity {
+    row.identity()
 }
 pub(super) fn update_count_badge(
     label: &'static str,

@@ -1,8 +1,8 @@
 use deppilot_core::{Dependency, DependencyKind, Ecosystem, Severity, Vulnerability};
 use deppilot_integrations::audit::AuditFinding;
 use deppilot_services::{
-    models::DependencyRow,
-    security::{SecurityBackend, SecurityScanService},
+    models::{DependencyRow, ScanStatus},
+    security::{SecurityAggregator, SecurityBackend, SecurityScanService},
 };
 use deppilot_storage::config::RegisteredProject;
 use std::{fs, path::Path, sync::Mutex};
@@ -243,7 +243,7 @@ fn request_keys_separate_ecosystems_packages_and_installed_versions() {
     let backend = FakeSecurity::default();
     SecurityScanService::scan_with(rows.clone(), Vec::new(), &backend);
     assert_eq!(backend.latest_requests.lock().unwrap().len(), 3);
-    assert_eq!(backend.osv_requests.lock().unwrap().len(), 5);
+    assert_eq!(backend.osv_requests.lock().unwrap().len(), 4);
     for row in rows {
         let dependency = row.dependency;
         assert!(
@@ -253,11 +253,13 @@ fn request_keys_separate_ecosystems_packages_and_installed_versions() {
                 .unwrap()
                 .contains(&(dependency.ecosystem, dependency.name.clone()))
         );
-        assert!(backend.osv_requests.lock().unwrap().contains(&(
-            dependency.ecosystem,
-            dependency.name,
-            dependency.current_version
-        )));
+        if dependency.current_version.is_some() {
+            assert!(backend.osv_requests.lock().unwrap().contains(&(
+                dependency.ecosystem,
+                dependency.name,
+                dependency.current_version
+            )));
+        }
     }
 }
 
@@ -323,4 +325,109 @@ fn progress_counts_all_rows_including_failed_requests() {
             "버전·OSV 검사 진행 중: 2/2",
         ]
     );
+}
+
+#[test]
+fn unknown_versions_are_skipped_without_querying_or_reporting_clean_completion() {
+    let mut unknown = row("unknown");
+    unknown.dependency.current_version = None;
+    let backend = FakeSecurity::default();
+    let result = SecurityScanService::scan_with(vec![unknown], Vec::new(), &backend);
+    assert!(backend.osv_requests.lock().unwrap().is_empty());
+    assert!(result.findings.is_empty());
+    assert!(result.failures.is_empty());
+    let check = result
+        .checks
+        .iter()
+        .find(|check| check.request == "OSV 취약점 조회")
+        .unwrap();
+    assert!(matches!(check.status, ScanStatus::Skipped { .. }));
+    assert_eq!(check.dependency.as_ref().unwrap().name, "unknown");
+}
+
+#[test]
+fn package_manager_detection_failure_is_recorded_before_audit_execution() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("package.json"),
+        r#"{"packageManager":"npm@10.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(dir.path().join("pnpm-lock.yaml"), "").unwrap();
+    let backend = FakeSecurity::default();
+    let result = SecurityScanService::scan_with(Vec::new(), vec![project(dir.path())], &backend);
+    assert!(backend.managers.lock().unwrap().is_empty());
+    assert_eq!(result.failures.len(), 1);
+    assert_eq!(result.failures[0].request, "Node audit 준비");
+    assert!(matches!(result.checks[0].status, ScanStatus::Failed(_)));
+}
+
+#[test]
+fn missing_package_manager_is_a_skipped_check() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("package.json"), "{}").unwrap();
+    let result = SecurityScanService::scan_with(
+        Vec::new(),
+        vec![project(dir.path())],
+        &FakeSecurity::default(),
+    );
+    assert!(result.failures.is_empty());
+    assert_eq!(result.checks.len(), 1);
+    assert!(matches!(
+        result.checks[0].status,
+        ScanStatus::Skipped { .. }
+    ));
+}
+
+#[test]
+fn aggregator_merges_backend_results_without_losing_versions_or_project_identity() {
+    let mut aggregator = SecurityAggregator::default();
+    let first = row("ok");
+    let mut second = first.clone();
+    second.dependency.current_version = Some("1.1.0".into());
+    let mut other_project = first.clone();
+    other_project.project_id = "other-project".into();
+    for row in [first.clone(), first, second, other_project] {
+        aggregator.add_dependency(
+            row,
+            vec![vulnerability("shared", Severity::High)],
+            Vec::new(),
+        );
+    }
+    aggregator.add_audit(
+        &project(Path::new("unused")),
+        "npm audit",
+        Ok(vec![
+            AuditFinding {
+                current_version: None,
+                package_name: "ok".into(),
+                vulnerability: vulnerability("shared", Severity::High),
+            },
+            AuditFinding {
+                current_version: Some("3.0.0".into()),
+                package_name: "transitive".into(),
+                vulnerability: vulnerability("critical", Severity::Critical),
+            },
+        ]),
+    );
+    let result = aggregator.finish();
+    assert_eq!(result.dependencies.len(), 4);
+    assert_eq!(result.findings.len(), 4);
+    assert_eq!(
+        result.findings[0].vulnerability.severity,
+        Severity::Critical
+    );
+    assert!(
+        result
+            .findings
+            .iter()
+            .all(|finding| finding.current_version.is_some())
+    );
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|finding| finding.project_id == "other-project")
+    );
+    assert_eq!(result.checks[0].status, ScanStatus::Completed);
 }

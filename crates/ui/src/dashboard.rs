@@ -48,6 +48,10 @@ impl DepPilotView {
             }))
     }
     pub(super) fn dashboard(&self) -> gpui::Div {
+        let incomplete_checks = self
+            .scan_checks
+            .iter()
+            .any(|check| !matches!(check.status, ScanStatus::Completed));
         let update_summary =
             summarize_updates(self.dependencies.iter().map(dependency_update_kind));
         let updates = update_summary.total;
@@ -61,7 +65,12 @@ impl DepPilotView {
             self.status.clone()
         } else if self.security_checked {
             format!(
-                "최신 버전 및 보안 검사 완료 · 업데이트 가능 {updates}개 · 취약점 {}개 · 요청 실패 {}건",
+                "{} · 업데이트 가능 {updates}개 · 취약점 {}개 · 요청 실패 {}건",
+                if incomplete_checks {
+                    "일부 검사 미완료"
+                } else {
+                    "최신 버전 및 보안 검사 완료"
+                },
                 self.vulnerabilities.len(),
                 self.request_failures.len()
             )
@@ -84,7 +93,11 @@ impl DepPilotView {
         let inspection_state = if self.operation.is_busy() {
             "검사 진행 중"
         } else if self.security_checked {
-            "검사 완료"
+            if incomplete_checks {
+                "일부 검사 미완료"
+            } else {
+                "검사 완료"
+            }
         } else {
             "검사 전"
         };
@@ -103,7 +116,9 @@ impl DepPilotView {
                             .px_3()
                             .py_1()
                             .rounded_md()
-                            .bg(if self.security_checked {
+                            .bg(if self.security_checked && incomplete_checks {
+                                rgb(0x4c2f16)
+                            } else if self.security_checked {
                                 rgb(0x14532d)
                             } else {
                                 rgb(0x334155)

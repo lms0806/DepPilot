@@ -136,6 +136,7 @@ impl DepPilotView {
         self.dependencies.clear();
         self.vulnerabilities.clear();
         self.request_failures.clear();
+        self.scan_checks.clear();
         self.security_checked = false;
         self.git_status = None;
         self.git_diff.clear();
@@ -258,6 +259,7 @@ impl DepPilotView {
         self.operation.dismiss_confirmation();
         self.vulnerabilities.clear();
         self.request_failures.clear();
+        self.scan_checks.clear();
         self.security_checked = false;
         self.git_status = None;
         self.git_diff.clear();
@@ -291,22 +293,14 @@ impl DepPilotView {
             .dependencies
             .iter()
             .filter(|row| row.project_index == project_index)
-            .map(|row| {
-                (
-                    row.crate_name.clone(),
-                    row.dependency.name.clone(),
-                    row.latest.clone(),
-                )
-            })
+            .map(|row| (row.identity(), row.latest.clone()))
             .collect::<Vec<_>>();
         for row in &mut rows {
             row.project_index = project_index;
             row.latest = previous_latest
                 .iter()
-                .find(|(crate_name, dependency_name, _)| {
-                    crate_name == &row.crate_name && dependency_name == &row.dependency.name
-                })
-                .and_then(|(_, _, latest)| latest.clone());
+                .find(|(identity, _)| identity == &row.identity())
+                .and_then(|(_, latest)| latest.clone());
         }
         self.dependencies
             .retain(|row| row.project_index != project_index);
@@ -317,15 +311,14 @@ impl DepPilotView {
             .get(project_index)
             .map(|project| project.id.as_str());
         if let Some(project_id) = project_id {
-            self.selected_dependencies.retain(|selection| {
-                selection
-                    .split_once(':')
-                    .is_none_or(|(id, _)| id != project_id)
-            });
+            self.selected_dependencies
+                .retain(|selection| selection.project_id != project_id);
             self.vulnerabilities
                 .retain(|finding| finding.project_id != project_id);
             self.request_failures
                 .retain(|failure| failure.project_id != project_id);
+            self.scan_checks
+                .retain(|check| check.project_id != project_id);
         }
         self.collapsed_dependency_projects.insert(project_index);
         self.operation.dismiss_confirmation();
