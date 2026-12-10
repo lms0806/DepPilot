@@ -28,6 +28,10 @@ Settings의 `같은 파일시스템 안에서만 탐색`을 켜면 다음 폴더
 
 검사·검증·업데이트 작업 중에는 프로젝트 등록·삭제·선택 변경과 Scan을 실행할 수 없습니다. 작업이 완료되거나 중단 처리가 끝난 뒤 변경하세요.
 
+Scan은 Node.js 프로젝트의 `package-lock.json`·`npm-shrinkwrap.json`·`pnpm-lock.yaml`·`yarn.lock`(Classic 및 Berry)·`bun.lock`에서 직접 의존성의 설치 버전을 읽습니다. npm은 `npm-shrinkwrap.json`을 우선합니다. 패키지 관리자 선언과 lockfile이 충돌하면 분석 오류를 표시합니다.
+
+Bun의 구형 바이너리 `bun.lockb`만 있는 프로젝트는 분석 오류에 표시되는 `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` 명령으로 텍스트 `bun.lock`을 생성한 뒤 다시 Scan하세요. lockfile에 대응하는 항목이 없거나 registry 버전으로 확인할 수 없는 항목은 버전을 추정하지 않습니다.
+
 ## 라이브러리 확인과 업데이트
 
 1. Scan 후 `Dependencies`로 이동합니다.

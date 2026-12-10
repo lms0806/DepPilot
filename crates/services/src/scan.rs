@@ -1,5 +1,5 @@
 use crate::models::DependencyRow;
-use deppilot_integrations::{cargo, npm};
+use deppilot_integrations::{cargo, node_lock, npm};
 use deppilot_storage::config::RegisteredProject;
 
 pub fn project_dependencies(
@@ -11,16 +11,8 @@ pub fn project_dependencies(
     if project.path.join("package.json").exists() {
         match npm::parse_manifest(&project.path.join("package.json")) {
             Ok(mut dependencies) => {
-                let package_lock = project.path.join("package-lock.json");
-                if package_lock.exists() {
-                    if let Err(error) = npm::apply_lock_versions(&package_lock, &mut dependencies) {
-                        errors.push(format!("{}: package-lock.json: {error}", project.name));
-                    }
-                } else if let Err(error) = npm::apply_pnpm_lock_versions(
-                    &project.path.join("pnpm-lock.yaml"),
-                    &mut dependencies,
-                ) {
-                    errors.push(format!("{}: pnpm-lock.yaml: {error}", project.name));
+                if let Err(error) = node_lock::apply_versions(&project.path, &mut dependencies) {
+                    errors.push(format!("{}: {error}", project.name));
                 }
                 parsed.extend(
                     dependencies
