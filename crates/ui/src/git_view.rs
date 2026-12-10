@@ -54,7 +54,7 @@ impl DepPilotView {
     }
 
     fn start_git_operation(&mut self, operation: GitOperation, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.operation.is_busy() {
             return;
         }
         let Some(project) = self
@@ -65,7 +65,9 @@ impl DepPilotView {
             self.status = "프로젝트를 먼저 선택하세요".into();
             return;
         };
-        self.busy = true;
+        if !self.operation.start(OperationKind::Git) {
+            return;
+        }
         self.status = match &operation {
             GitOperation::Refresh => format!("Git 새로고침 중: {}", project.name),
             GitOperation::Diff(path, _) => format!("Git diff 조회 중: {path}"),
@@ -137,7 +139,7 @@ impl DepPilotView {
         cx.spawn(async move |view, cx| {
             let (project, committed, outcome) = task.await;
             let _ = view.update(cx, |this, cx| {
-                this.busy = false;
+                this.operation.finish();
                 let current = this
                     .selected_project
                     .and_then(|index| this.config.projects.get(index));

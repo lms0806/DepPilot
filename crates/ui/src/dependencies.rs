@@ -2,14 +2,16 @@ use super::*;
 
 impl DepPilotView {
     pub(super) fn check_network(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.operation.is_busy() {
             return;
         }
         if self.dependencies.is_empty() {
             self.status = "먼저 의존성을 스캔하세요".into();
             return;
         }
-        self.busy = true;
+        if !self.operation.start(OperationKind::SecurityScan) {
+            return;
+        }
         self.security_checked = false;
         self.status = "최신 버전과 취약점을 확인 중...".into();
         self.request_failures.clear();
@@ -48,7 +50,7 @@ impl DepPilotView {
                 this.vulnerabilities = result.findings;
                 this.request_failures = result.failures;
                 this.security_checked = true;
-                this.busy = false;
+                this.operation.finish();
                 this.config.settings.last_scan_unix_seconds = SystemTime::now()
                     .duration_since(UNIX_EPOCH)
                     .ok()
@@ -69,11 +71,14 @@ impl DepPilotView {
         .detach();
     }
     pub(super) fn prepare_upgrade(&mut self) {
+        if self.operation.is_busy() {
+            return;
+        }
         if self.selected_dependencies.is_empty() {
             self.status = "업데이트할 라이브러리를 먼저 선택하세요".into();
             return;
         }
-        self.upgrade_confirmation = true;
+        self.operation.request_confirmation();
         self.status = format!(
             "선택한 {}개 라이브러리를 확인된 최신 버전으로 변경합니다. 실행 승인이 필요합니다.",
             self.selected_dependencies.len()
@@ -91,11 +96,11 @@ impl DepPilotView {
             for key in hidden {
                 self.selected_dependencies.remove(&key);
             }
-            self.upgrade_confirmation = false;
+            self.operation.dismiss_confirmation();
         }
     }
     pub(super) fn execute_upgrade(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.operation.is_busy() {
             return;
         }
         let mut indices = self
@@ -123,16 +128,22 @@ impl DepPilotView {
             };
             plans.push(plan);
         }
-        self.busy = true;
+        if !self.operation.start(OperationKind::Update) {
+            return;
+        }
         self.upgrade_errors.clear();
-        self.upgrade_confirmation = false;
+        self.operation.dismiss_confirmation();
         self.status = format!("프로젝트 {}개 업데이트 시작...", plans.len());
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.validation_cancel = Some(Arc::clone(&cancel));
-        self.validation_progress = Some(ValidationProgress {
-            project_name: "업데이트 트랜잭션".into(),
-            command_label: "업데이트 및 검증".into(),
-        });
+        let Some(cancel) = self.operation.cancel_token() else {
+            return;
+        };
+        self.operation.set_progress(
+            self.operation.id(),
+            ValidationProgress {
+                project_name: "업데이트 트랜잭션".into(),
+                command_label: "업데이트 및 검증".into(),
+            },
+        );
         cx.spawn(async move |view, cx| {
             let mut succeeded = Vec::new();
             let mut errors = Vec::new();
@@ -178,11 +189,9 @@ impl DepPilotView {
                 }
             }
             let _ = view.update(cx, |this, cx| {
-                this.busy = false;
+                this.operation.finish();
                 this.upgrade_errors = errors;
                 this.validation_results = validation_results;
-                this.validation_cancel = None;
-                this.validation_progress = None;
                 this.status = format!(
                     "업데이트·검증 완료: 성공 {}개, 실패 {}개{}",
                     succeeded.len(),
@@ -212,14 +221,14 @@ impl DepPilotView {
             .collect::<Vec<_>>();
         let Some(project) = self.config.projects.get(project_index).cloned() else {
             self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
-            self.upgrade_confirmation = false;
+            self.operation.dismiss_confirmation();
             return None;
         };
         match UpdatePlanner::from_rows(project_index, project, selected_rows) {
             Ok(plan) => Some(plan),
             Err(error) => {
                 self.status = error;
-                self.upgrade_confirmation = false;
+                self.operation.dismiss_confirmation();
                 None
             }
         }
@@ -421,7 +430,7 @@ impl DepPilotView {
                         if !this.selected_dependencies.remove(&selection_key) {
                             this.selected_dependencies.insert(selection_key.clone());
                         }
-                        this.upgrade_confirmation = false;
+                        this.operation.dismiss_confirmation();
                         cx.notify();
                     })),
             );
@@ -471,15 +480,15 @@ impl DepPilotView {
                             })),
                     )
                     .child(div().flex().flex_wrap().gap_2().child(
-                        Self::button(if self.busy { "처리 중..." } else { "최신 버전 + OSV 검사" })
-                            .on_click(cx.listener(|this, _, _, cx| { if !this.busy { this.check_network(cx); cx.notify(); } })),
+                        Self::button(if self.operation.is_busy() { "처리 중..." } else { "최신 버전 + OSV 검사" })
+                            .on_click(cx.listener(|this, _, _, cx| { if !this.operation.is_busy() { this.check_network(cx); cx.notify(); } })),
                     ).child(
                         Self::button("선택 항목 업데이트")
                             .bg(rgb(0x2563eb))
-                            .on_click(cx.listener(|this, _, _, cx| { if !this.busy { this.prepare_upgrade(); cx.notify(); } })),
+                            .on_click(cx.listener(|this, _, _, cx| { if !this.operation.is_busy() { this.prepare_upgrade(); cx.notify(); } })),
                     )),
             )
-            .when(self.upgrade_confirmation, |content| content.child(
+            .when(self.operation.awaiting_confirmation(), |content| content.child(
                 div().p_3().rounded_md().bg(rgb(0x4c2f16)).flex().justify_between().items_center()
                     .child(i18n::text(format!("선택한 {}개 패키지를 프로젝트별로 업데이트하고 검증합니다. 실패·취소 시 manifest와 lock 파일을 복원합니다. 빌드 산출물과 스크립트 부수 효과는 복원하지 않습니다.", self.selected_dependencies.len())))
                     .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))

@@ -22,11 +22,14 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::Ordering,
         mpsc::{self, Receiver, TryRecvError},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
+
+mod operation;
+use operation::{OperationController, OperationKind, ValidationProgress};
 
 mod commit_input;
 mod dashboard;
@@ -51,12 +54,6 @@ enum Page {
     Security,
     Git,
     Settings,
-}
-
-#[derive(Clone)]
-struct ValidationProgress {
-    project_name: String,
-    command_label: String,
 }
 
 fn project_root_name(project: &RegisteredProject) -> &str {
@@ -84,7 +81,7 @@ pub struct DepPilotView {
     selected_git_file: Option<String>,
     status: String,
     scan_warnings: Vec<deppilot_core::ScanWarning>,
-    busy: bool,
+    operation: OperationController,
     selected_dependencies: HashSet<String>,
     collapsed_dependency_projects: HashSet<usize>,
     collapsed_security_projects: HashSet<String>,
@@ -94,14 +91,11 @@ pub struct DepPilotView {
     security_text_dragging: bool,
     security_text_focus: gpui::FocusHandle,
     hide_up_to_date_dependencies: bool,
-    upgrade_confirmation: bool,
     upgrade_errors: Vec<String>,
     commit_input: Entity<CommitInput>,
     auto_check_generation: u64,
     validation_results: Vec<ProjectValidationResult>,
     collapsed_validation_projects: HashSet<PathBuf>,
-    validation_progress: Option<ValidationProgress>,
-    validation_cancel: Option<Arc<AtomicBool>>,
 }
 
 impl DepPilotView {
@@ -151,7 +145,7 @@ impl DepPilotView {
             selected_git_file: None,
             status,
             scan_warnings: Vec::new(),
-            busy: false,
+            operation: OperationController::default(),
             selected_dependencies: HashSet::new(),
             collapsed_dependency_projects: HashSet::new(),
             collapsed_security_projects: HashSet::new(),
@@ -161,14 +155,11 @@ impl DepPilotView {
             security_text_dragging: false,
             security_text_focus: cx.focus_handle(),
             hide_up_to_date_dependencies: false,
-            upgrade_confirmation: false,
             upgrade_errors: Vec::new(),
             commit_input: cx.new(CommitInput::new),
             auto_check_generation: 0,
             validation_results: Vec::new(),
             collapsed_validation_projects: HashSet::new(),
-            validation_progress: None,
-            validation_cancel: None,
         };
         if !view.selected_projects.is_empty() {
             view.scan_selected(cx);
@@ -211,6 +202,7 @@ impl DepPilotView {
         .detach();
     }
     fn track_task_progress(&self, receiver: Receiver<String>, cx: &mut Context<Self>) {
+        let operation_id = self.operation.id();
         cx.spawn(async move |view, cx| {
             loop {
                 let mut latest = None;
@@ -224,7 +216,7 @@ impl DepPilotView {
                 if let Some(label) = latest
                     && view
                         .update(cx, |this, cx| {
-                            if this.busy {
+                            if this.operation.is_current(operation_id) {
                                 this.status = label;
                                 cx.notify();
                             }
@@ -284,7 +276,7 @@ impl DepPilotView {
                 if this.auto_check_generation != generation || !this.config.settings.auto_scan {
                     return;
                 }
-                if !this.busy {
+                if !this.operation.is_busy() {
                     this.run_auto_check(cx);
                 }
                 this.restart_auto_check(cx);
@@ -294,7 +286,7 @@ impl DepPilotView {
         .detach();
     }
     fn run_auto_check(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.operation.is_busy() {
             return;
         }
         self.selected_projects = self
@@ -396,7 +388,7 @@ impl Render for DepPilotView {
                             .text_color(rgb(0x94a3b8))
                             .child(format!(
                                 "{}  {}",
-                                if self.busy {
+                                if self.operation.is_busy() {
                                     if self.config.settings.language == Language::Korean {
                                         "◌ 작업 진행 중 ·"
                                     } else {

@@ -322,7 +322,11 @@ impl DepPilotView {
                             .text_color(rgb(0x94a3b8))
                             .child(i18n::text("이 버전을 사용하는 라이브러리")),
                     )
-                    .child(div().text_sm().child(path_text)),
+                    .child(div().text_sm().child(self.selectable_description(
+                        format!("dependency-paths-{description_key}"),
+                        path_text,
+                        cx,
+                    ))),
             );
             let affected = if vulnerability.affected_versions.is_empty() {
                 "제공된 영향 범위 정보 없음".to_owned()

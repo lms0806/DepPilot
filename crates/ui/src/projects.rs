@@ -3,7 +3,7 @@ use super::*;
 impl DepPilotView {
     /// All project mutations must be serialized with background operations.
     fn block_project_changes(&mut self) -> bool {
-        if !self.busy {
+        if !self.operation.is_busy() {
             return false;
         }
         self.status = "작업 진행 중에는 프로젝트 등록·삭제·선택·Scan을 변경할 수 없습니다".into();
@@ -33,7 +33,9 @@ impl DepPilotView {
                         cx.notify();
                         return None;
                     }
-                    this.busy = true;
+                    if !this.operation.start(OperationKind::FolderDiscovery) {
+                        return None;
+                    }
                     this.status = "폴더 탐색 진행 중...".into();
                     cx.notify();
                     Some(ScanOptions {
@@ -56,7 +58,7 @@ impl DepPilotView {
                 });
                 let reports = task.await;
                 let _ = view.update(cx, |this, cx| {
-                    this.busy = false;
+                    this.operation.finish();
                     let mut added: usize = 0;
                     this.scan_warnings.clear();
                     for (path, report) in reports {
@@ -146,7 +148,7 @@ impl DepPilotView {
         self.collapsed_security_projects.clear();
         self.validation_results.clear();
         self.collapsed_validation_projects.clear();
-        self.upgrade_confirmation = false;
+        self.operation.dismiss_confirmation();
         self.save();
         self.status = format!("프로젝트 {removed_count}개 등록을 삭제했습니다 (폴더는 유지됨)");
     }
@@ -196,7 +198,9 @@ impl DepPilotView {
                     .map(|project| (index, project))
             })
             .collect::<Vec<_>>();
-        self.busy = true;
+        if !self.operation.start(OperationKind::DependencyScan) {
+            return;
+        }
         self.status = format!("의존성 Scan 시작: 프로젝트 {}개", projects.len());
         cx.notify();
         cx.spawn(async move |view, cx| {
@@ -227,7 +231,7 @@ impl DepPilotView {
             }
             let _ = view.update(cx, |this, cx| {
                 this.apply_dependency_scan(rows, &errors);
-                this.busy = false;
+                this.operation.finish();
                 if check_network {
                     if this.dependencies.is_empty() {
                         if errors.is_empty() {
@@ -251,7 +255,7 @@ impl DepPilotView {
             .map(|row| row.project_index)
             .collect();
         self.selected_dependencies.clear();
-        self.upgrade_confirmation = false;
+        self.operation.dismiss_confirmation();
         self.vulnerabilities.clear();
         self.request_failures.clear();
         self.security_checked = false;
@@ -324,7 +328,7 @@ impl DepPilotView {
                 .retain(|failure| failure.project_id != project_id);
         }
         self.collapsed_dependency_projects.insert(project_index);
-        self.upgrade_confirmation = false;
+        self.operation.dismiss_confirmation();
         if self.selected_project == Some(project_index) {
             self.git_status = None;
             self.git_diff.clear();
@@ -339,7 +343,7 @@ impl DepPilotView {
         };
     }
     pub(super) fn validate_selected_projects(&mut self, cx: &mut Context<Self>) {
-        if self.busy {
+        if self.operation.is_busy() {
             return;
         }
         let mut indices = self.selected_projects.iter().copied().collect::<Vec<_>>();
@@ -359,14 +363,16 @@ impl DepPilotView {
         projects: Vec<RegisteredProject>,
         cx: &mut Context<Self>,
     ) {
-        if self.busy {
+        if self.operation.is_busy() {
             return;
         }
-        self.busy = true;
+        if !self.operation.start(OperationKind::Validation) {
+            return;
+        }
         self.status = format!("선택한 프로젝트 {}개의 검증을 실행 중...", projects.len());
-        let cancel = Arc::new(AtomicBool::new(false));
-        self.validation_cancel = Some(Arc::clone(&cancel));
-        self.validation_progress = None;
+        let Some(cancel) = self.operation.cancel_token() else {
+            return;
+        };
         let executor = cx.background_executor().clone();
         cx.spawn(async move |view, cx| {
             let mut results = Vec::new();
@@ -401,9 +407,7 @@ impl DepPilotView {
                     .map(|result| result.project_path.clone())
                     .collect();
                 this.validation_results = results;
-                this.busy = false;
-                this.validation_progress = None;
-                this.validation_cancel = None;
+                this.operation.finish();
                 this.status = if was_cancelled {
                     "프로젝트 검증을 중단했습니다".into()
                 } else {
@@ -424,6 +428,7 @@ impl DepPilotView {
         receiver: Receiver<String>,
         cx: &mut Context<Self>,
     ) {
+        let operation_id = self.operation.id();
         cx.spawn(async move |view, cx| {
             loop {
                 let mut latest = None;
@@ -436,11 +441,17 @@ impl DepPilotView {
                 }
                 if let Some(command_label) = latest {
                     let _ = view.update(cx, |this, cx| {
+                        if !this.operation.is_current(operation_id) {
+                            return;
+                        }
                         this.status = format!("검증 실행 중: {project_name} · {command_label}");
-                        this.validation_progress = Some(ValidationProgress {
-                            project_name: project_name.clone(),
-                            command_label,
-                        });
+                        this.operation.set_progress(
+                            operation_id,
+                            ValidationProgress {
+                                project_name: project_name.clone(),
+                                command_label,
+                            },
+                        );
                         cx.notify();
                     });
                 }
@@ -452,10 +463,9 @@ impl DepPilotView {
         .detach();
     }
     pub(super) fn cancel_validation(&mut self) {
-        let Some(cancel) = &self.validation_cancel else {
+        if !self.operation.request_cancel() {
             return;
-        };
-        cancel.store(true, Ordering::Relaxed);
+        }
         self.status = "현재 검증 프로세스에 중단을 요청했습니다".into();
     }
     pub(super) fn toggle_validation_result(&mut self, project_path: &Path) {
@@ -694,7 +704,7 @@ impl DepPilotView {
                             ),
                     ),
             )
-            .when(self.busy, |content| {
+            .when(self.operation.is_busy(), |content| {
                 content.child(
                     div().text_sm().text_color(rgb(0xfbbf24)).child(i18n::text("작업 완료 또는 중단 처리 후 프로젝트 등록·삭제·선택·Scan을 변경할 수 있습니다.")),
                 )
@@ -725,9 +735,9 @@ impl DepPilotView {
                         },
                     )))
                     .child(
-                        Self::button(if self.validation_cancel.is_some() {
+                        Self::button(if self.operation.can_cancel() {
                             "검증 실행 중..."
-                        } else if self.busy {
+                        } else if self.operation.is_busy() {
                             "작업 진행중..."
                         } else {
                             "선택 프로젝트 검증"
@@ -739,10 +749,10 @@ impl DepPilotView {
                     ),
             )
             .when(
-                self.validation_progress.is_some() || !self.validation_results.is_empty(),
+                self.operation.progress().is_some() || !self.validation_results.is_empty(),
                 |content| content.child(div().text_2xl().child(i18n::text("검증 결과"))),
             )
-            .when_some(self.validation_progress.clone(), |content, progress| {
+            .when_some(self.operation.progress().cloned(), |content, progress| {
                 content.child(
                     div()
                         .p_3()
