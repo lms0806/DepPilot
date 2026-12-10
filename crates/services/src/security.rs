@@ -240,9 +240,9 @@ impl SecurityScanService {
                 .ok()
                 .flatten()
                 .map(|manager| manager.as_str())
-                .filter(|manager| matches!(*manager, "npm" | "pnpm"));
+                .filter(|manager| matches!(*manager, "npm" | "pnpm" | "yarn" | "bun"));
             if let Some(manager) = npm_manager {
-                progress(format!("npm audit 실행 중: {}", project.name));
+                progress(format!("{manager} audit 실행 중: {}", project.name));
                 match backend.npm_audit(&project.path, manager) {
                     Ok(audit_findings) => {
                         found.extend(audit_findings.into_iter().map(|finding| SecurityFinding {
@@ -259,7 +259,12 @@ impl SecurityScanService {
                         project_name: project.name.clone(),
                         crate_name: None,
                         dependency_name: "프로젝트 전체".into(),
-                        request: "npm audit",
+                        request: match manager {
+                            "yarn" => "yarn audit",
+                            "bun" => "bun audit",
+                            "pnpm" => "pnpm audit",
+                            _ => "npm audit",
+                        },
                         message: error,
                     }),
                 }

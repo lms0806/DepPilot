@@ -63,14 +63,100 @@ fn validate_report(value: &Value) -> Result<(), AuditError> {
 }
 
 pub fn npm(project_path: &Path, manager: &str) -> Result<Vec<AuditFinding>, AuditError> {
-    let executable = if cfg!(windows) {
+    let executable = if cfg!(windows) && manager != "bun" {
         format!("{manager}.cmd")
     } else {
         manager.to_owned()
     };
-    let mut command = hidden_command(executable);
-    command.current_dir(project_path).args(["audit", "--json"]);
-    command_result(&command.output()?, parse_npm)
+    let mut command = hidden_command(&executable);
+    command.current_dir(project_path);
+    if manager == "yarn" {
+        let version = hidden_command(&executable)
+            .current_dir(project_path)
+            .arg("--version")
+            .output()?;
+        if !version.status.success() {
+            return Err(AuditError::Command(
+                String::from_utf8_lossy(&version.stderr).into_owned(),
+            ));
+        }
+        let classic = String::from_utf8_lossy(&version.stdout)
+            .trim()
+            .starts_with("1.");
+        if classic {
+            command.args(["audit", "--json"]);
+        } else {
+            command.args(["npm", "audit", "--all", "--recursive", "--json"]);
+        }
+        let mut output = command.output()?;
+        if classic {
+            output.stdout = serde_json::to_vec(&parse_yarn_lines(&output.stdout)?)?;
+        }
+        return command_result(&output, parse_node_audit);
+    }
+    command.args(["audit", "--json"]);
+    command_result(&command.output()?, parse_node_audit)
+}
+
+pub fn parse_yarn_lines(bytes: &[u8]) -> Result<Value, AuditError> {
+    let mut advisories = serde_json::Map::new();
+    let mut report_seen = false;
+    for line in bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.iter().all(u8::is_ascii_whitespace))
+    {
+        let event: Value = serde_json::from_slice(line)?;
+        match event.get("type").and_then(Value::as_str) {
+            Some("auditAdvisory") => {
+                let advisory = event
+                    .pointer("/data/advisory")
+                    .filter(|value| value.is_object())
+                    .ok_or_else(|| AuditError::InvalidResponse("Missing Yarn advisory".into()))?;
+                let id = advisory
+                    .get("id")
+                    .ok_or_else(|| AuditError::InvalidResponse("Missing Yarn advisory ID".into()))?
+                    .to_string();
+                advisories.insert(id, advisory.clone());
+                report_seen = true;
+            }
+            Some("auditSummary") => report_seen = true,
+            Some("error") => return Err(AuditError::Command(event.to_string())),
+            _ => {}
+        }
+    }
+    if !report_seen {
+        return Err(AuditError::InvalidResponse(
+            "No Yarn audit report received".into(),
+        ));
+    }
+    Ok(serde_json::json!({"advisories": advisories}))
+}
+
+pub fn parse_node_audit(value: &Value) -> Result<Vec<AuditFinding>, AuditError> {
+    validate_report(value)?;
+    if value.get("vulnerabilities").is_some() || value.get("advisories").is_some() {
+        return parse_npm(value);
+    }
+    // Bun and modern Yarn may expose the registry's raw bulk advisory response.
+    let mut advisories = serde_json::Map::new();
+    for (package, entries) in value.as_object().into_iter().flatten() {
+        let entries = entries
+            .as_array()
+            .ok_or_else(|| AuditError::InvalidResponse("Expected bulk advisory arrays".into()))?;
+        for entry in entries {
+            let mut advisory = entry
+                .as_object()
+                .cloned()
+                .ok_or_else(|| AuditError::InvalidResponse("Invalid bulk advisory".into()))?;
+            advisory.insert("module_name".into(), Value::String(package.clone()));
+            let id = advisory
+                .get("id")
+                .ok_or_else(|| AuditError::InvalidResponse("Missing bulk advisory ID".into()))?
+                .to_string();
+            advisories.insert(id, Value::Object(advisory));
+        }
+    }
+    parse_advisories(&Value::Object(advisories))
 }
 
 pub fn cargo(project_path: &Path) -> Result<Vec<AuditFinding>, AuditError> {
