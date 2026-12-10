@@ -27,10 +27,7 @@ impl DepPilotView {
                     && row.dependency.ecosystem == Ecosystem::Cargo
             });
         let task = cx.background_executor().spawn(async move {
-            let version = finding
-                .current_version
-                .as_deref()
-                .ok_or_else(|| "No installed version is available.".to_owned())?;
+            let version = finding.current_version.as_deref().unwrap_or("");
             dependency_paths::query(&root, &finding.dependency_name, version, cargo)
         });
         cx.spawn(async move |view, cx| {

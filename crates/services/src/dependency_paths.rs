@@ -3,7 +3,7 @@ use serde_json::Value;
 use std::path::Path;
 
 pub fn query(root: &Path, package: &str, version: &str, cargo: bool) -> Result<String, String> {
-    if version.trim().is_empty() {
+    if cargo && version.trim().is_empty() {
         return Err("No installed version is available for this finding.".into());
     }
     if cargo {
@@ -41,6 +41,12 @@ pub fn query(root: &Path, package: &str, version: &str, cargo: bool) -> Result<S
     let manager = detect_package_manager(root)
         .map_err(|error| error.to_string())?
         .ok_or("No supported package manager was detected.")?;
+    if matches!(manager, PackageManager::Yarn | PackageManager::Bun) {
+        return query_why(root, manager, package, version);
+    }
+    if version.trim().is_empty() {
+        return Err("No installed version is available for this finding.".into());
+    }
     let executable = if cfg!(windows) {
         format!("{}.cmd", manager.as_str())
     } else {
@@ -69,6 +75,125 @@ pub fn query(root: &Path, package: &str, version: &str, cargo: bool) -> Result<S
         );
     }
     Ok(paths.join("\n"))
+}
+
+fn query_why(
+    root: &Path,
+    manager: PackageManager,
+    package: &str,
+    versions: &str,
+) -> Result<String, String> {
+    let executable = if cfg!(windows) && manager == PackageManager::Yarn {
+        "yarn.cmd"
+    } else {
+        manager.as_str()
+    };
+    let classic = if manager == PackageManager::Yarn {
+        let output = hidden_command(executable)
+            .current_dir(root)
+            .arg("--version")
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        String::from_utf8_lossy(&output.stdout)
+            .trim()
+            .starts_with("1.")
+    } else {
+        false
+    };
+    if classic {
+        let output = hidden_command(executable)
+            .current_dir(root)
+            .args(["why", package, "--json"])
+            .output()
+            .map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        return classic_yarn_paths(&String::from_utf8_lossy(&output.stdout), package, versions);
+    }
+    let mut paths = Vec::new();
+    for version in versions.split(',').map(str::trim) {
+        let selector = if version.is_empty() {
+            package.to_owned()
+        } else {
+            format!("{package}@{version}")
+        };
+        let mut command = hidden_command(executable);
+        command
+            .current_dir(root)
+            .args(["why", &selector])
+            .env("NO_COLOR", "1");
+        if manager == PackageManager::Yarn {
+            command.args(["--recursive", "--peers"]);
+        }
+        let output = command.output().map_err(|error| error.to_string())?;
+        if !output.status.success() {
+            return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+        }
+        let path = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+        if !path.is_empty() {
+            paths.push(path);
+        }
+    }
+    if paths.is_empty() {
+        return Err("No matching dependency path was reported.".into());
+    }
+    let result = paths.join("\n\n");
+    Ok(if versions.is_empty() {
+        format!(
+            "Audit did not identify an installed version. Showing all installed versions:\n{result}"
+        )
+    } else {
+        result
+    })
+}
+
+pub fn classic_yarn_paths(output: &str, package: &str, versions: &str) -> Result<String, String> {
+    let mut selected = false;
+    let mut lines = Vec::new();
+    for line in output.lines().filter(|line| !line.trim().is_empty()) {
+        let event: Value = serde_json::from_str(line).map_err(|error| error.to_string())?;
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
+        let data = event.get("data").and_then(Value::as_str).unwrap_or("");
+        if kind == "error" {
+            return Err(data.to_owned());
+        }
+        if kind == "success" {
+            let locator = data
+                .strip_prefix("Found \"")
+                .and_then(|text| text.strip_suffix('"'))
+                .unwrap_or("");
+            let locator = locator.rsplit('#').next().unwrap_or(locator);
+            selected = (versions.is_empty()
+                && locator
+                    .rsplit_once('@')
+                    .is_some_and(|(name, _)| name == package))
+                || versions
+                    .split(',')
+                    .any(|version| locator == format!("{package}@{}", version.trim()));
+        }
+        if selected && matches!(kind, "success" | "info" | "list") {
+            lines.push(if data.is_empty() {
+                event.get("data").map_or_else(String::new, Value::to_string)
+            } else {
+                data.to_owned()
+            });
+        }
+    }
+    if lines.is_empty() {
+        return Err("No matching installed version was reported by Yarn Classic.".into());
+    }
+    let result = lines.join("\n");
+    Ok(if versions.is_empty() {
+        format!(
+            "Audit did not identify an installed version. Showing all installed versions:\n{result}"
+        )
+    } else {
+        result
+    })
 }
 
 pub fn extract_paths(value: &Value, package: &str, version: &str) -> Vec<String> {
