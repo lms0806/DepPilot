@@ -1,4 +1,5 @@
 use super::*;
+use std::mem::take;
 
 impl DepPilotView {
     pub(super) fn check_network(&mut self, cx: &mut Context<Self>) {
@@ -70,21 +71,10 @@ impl DepPilotView {
         })
         .detach();
     }
-    pub(super) fn prepare_upgrade(&mut self) {
+    pub(super) fn toggle_hide_up_to_date(&mut self) {
         if self.operation.is_busy() {
             return;
         }
-        if self.selected_dependencies.is_empty() {
-            self.status = "업데이트할 라이브러리를 먼저 선택하세요".into();
-            return;
-        }
-        self.operation.request_confirmation();
-        self.status = format!(
-            "선택한 {}개 라이브러리를 확인된 최신 버전으로 변경합니다. 실행 승인이 필요합니다.",
-            self.selected_dependencies.len()
-        );
-    }
-    pub(super) fn toggle_hide_up_to_date(&mut self) {
         self.hide_up_to_date_dependencies = !self.hide_up_to_date_dependencies;
         if self.hide_up_to_date_dependencies {
             let hidden = self
@@ -103,30 +93,28 @@ impl DepPilotView {
         if self.operation.is_busy() {
             return;
         }
-        let mut indices = self
-            .dependencies
-            .iter()
-            .filter(|row| {
-                self.selected_dependencies
-                    .contains(&dependency_selection_key(row))
-            })
-            .map(|row| row.project_index)
-            .collect::<Vec<_>>();
-        indices.sort_unstable();
-        indices.dedup();
-        if indices.is_empty() {
-            self.status = "업데이트할 라이브러리를 먼저 선택하세요".into();
+        if !self.operation.awaiting_confirmation() {
+            return;
+        }
+        if self.target_version_input.read(cx).text().trim() != self.prepared_exact_version {
+            self.operation.dismiss_confirmation();
+            self.status = i18n::text("목표 버전이 변경되었습니다. 다시 업데이트 계획을 확인하세요");
             return;
         }
         let mut plans = Vec::new();
-        for index in indices {
-            let Some(plan) = self.prepare_project_upgrade(index) else {
-                if let Some(project) = self.config.projects.get(index) {
-                    self.status = format!("{}: {}", project.name, self.status);
+        for plan in take(&mut self.prepared_upgrade_plans) {
+            match UpdatePlanner::prepare(plan.index, plan.project, plan.updates) {
+                Ok(plan) => plans.push(plan),
+                Err(error) => {
+                    self.operation.dismiss_confirmation();
+                    self.status = error;
+                    return;
                 }
-                return;
-            };
-            plans.push(plan);
+            }
+        }
+        if plans.is_empty() {
+            self.operation.dismiss_confirmation();
+            return;
         }
         if !self.operation.start(OperationKind::Update) {
             return;
@@ -206,32 +194,6 @@ impl DepPilotView {
             });
         })
         .detach();
-    }
-
-    fn prepare_project_upgrade(&mut self, project_index: usize) -> Option<ProjectUpgradePlan> {
-        let selected_rows = self
-            .dependencies
-            .iter()
-            .filter(|row| {
-                row.project_index == project_index
-                    && self
-                        .selected_dependencies
-                        .contains(&dependency_selection_key(row))
-            })
-            .collect::<Vec<_>>();
-        let Some(project) = self.config.projects.get(project_index).cloned() else {
-            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
-            self.operation.dismiss_confirmation();
-            return None;
-        };
-        match UpdatePlanner::from_rows(project_index, project, selected_rows) {
-            Ok(plan) => Some(plan),
-            Err(error) => {
-                self.status = error;
-                self.operation.dismiss_confirmation();
-                None
-            }
-        }
     }
 }
 
@@ -427,6 +389,9 @@ impl DepPilotView {
                     )
                     .child(version)
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.operation.is_busy() {
+                            return;
+                        }
                         if !this.selected_dependencies.remove(&selection_key) {
                             this.selected_dependencies.insert(selection_key.clone());
                         }
@@ -485,14 +450,16 @@ impl DepPilotView {
                     ).child(
                         Self::button("선택 항목 업데이트")
                             .bg(rgb(0x2563eb))
-                            .on_click(cx.listener(|this, _, _, cx| { if !this.operation.is_busy() { this.prepare_upgrade(); cx.notify(); } })),
+                            .on_click(cx.listener(|this, _, _, cx| { if !this.operation.is_busy() { this.prepare_upgrade(cx); cx.notify(); } })),
                     )),
             )
+            .child(self.update_target_controls(cx))
             .when(self.operation.awaiting_confirmation(), |content| content.child(
                 div().p_3().rounded_md().bg(rgb(0x4c2f16)).flex().justify_between().items_center()
                     .child(i18n::text(format!("선택한 {}개 패키지를 프로젝트별로 업데이트하고 검증합니다. 실패·취소 시 manifest와 lock 파일을 복원합니다. 빌드 산출물과 스크립트 부수 효과는 복원하지 않습니다.", self.selected_dependencies.len())))
                     .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
             ))
+            .when(self.operation.awaiting_confirmation(), |content| content.child(self.upgrade_preview()))
             .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(i18n::text(format!("업데이트 실패 · {error}")))))
             .when(self.dependencies.is_empty(), |content| content.child(div().p_6().rounded_lg().bg(rgb(0x1e293b))
                 .child(i18n::text("아직 불러온 라이브러리가 없습니다"))

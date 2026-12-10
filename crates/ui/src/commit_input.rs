@@ -53,6 +53,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
 }
 
 pub(crate) struct CommitInput {
+    placeholder: &'static str,
     focus: FocusHandle,
     content: SharedString,
     selected: Range<usize>,
@@ -65,7 +66,11 @@ pub(crate) struct CommitInput {
 
 impl CommitInput {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
+        Self::with_placeholder("커밋 메시지 입력", cx)
+    }
+    pub(crate) fn with_placeholder(placeholder: &'static str, cx: &mut Context<Self>) -> Self {
         Self {
+            placeholder,
             focus: cx.focus_handle(),
             content: "".into(),
             selected: 0..0,
@@ -405,7 +410,7 @@ impl Element for InputElement {
         let input = self.input.read(cx);
         let content = input.content.clone();
         let display: SharedString = if content.is_empty() {
-            super::i18n::text("커밋 메시지 입력").into()
+            super::i18n::text(input.placeholder).into()
         } else {
             content.clone()
         };

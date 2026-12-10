@@ -12,6 +12,7 @@ deppilot-storage = { path = "../storage" }
 toml_edit.workspace = true
 serde_json.workspace = true
 url.workspace = true
+semver.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

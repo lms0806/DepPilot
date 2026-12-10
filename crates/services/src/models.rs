@@ -42,7 +42,10 @@ pub struct RequestFailure {
     pub message: String,
 }
 
+#[derive(Debug)]
 pub struct SelectedUpdate {
+    /// Pin the resolved target instead of retaining the manifest's range operator.
+    pub pin_version: bool,
     pub current_version: Option<String>,
     pub name: String,
     pub version: String,

@@ -16,6 +16,7 @@ fn every_operation_excludes_other_work_and_clears_approval() {
         OperationKind::Git,
         OperationKind::Validation,
         OperationKind::Update,
+        OperationKind::UpdatePlanning,
     ] {
         let mut controller = OperationController::default();
         controller.request_confirmation();

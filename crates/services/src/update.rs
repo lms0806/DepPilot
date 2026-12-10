@@ -1,5 +1,6 @@
 use crate::{
     models::{DependencyRow, ProjectUpgradePlan, SelectedUpdate},
+    scan,
     validation::ValidationRunner,
 };
 use deppilot_core::{
@@ -32,6 +33,7 @@ impl UpdatePlanner {
                     .as_ref()
                     .ok_or_else(|| "먼저 최신 버전 + OSV 검사를 실행하세요".to_owned())?;
                 Ok(SelectedUpdate {
+                    pin_version: false,
                     current_version: row.dependency.current_version.clone(),
                     name: row.dependency.name.clone(),
                     version: version.clone(),
@@ -165,6 +167,7 @@ impl UpdateExecutor {
                 return Err("업데이트를 중단했습니다".into());
             }
             update(plan)?;
+            verify_pinned_versions(plan)?;
             if cancel.load(Ordering::Relaxed) {
                 return Err("업데이트를 중단했습니다".into());
             }
@@ -185,6 +188,40 @@ impl UpdateExecutor {
         }
         validation
     }
+}
+
+fn verify_pinned_versions(plan: &ProjectUpgradePlan) -> Result<(), String> {
+    if !plan.updates.iter().any(|update| update.pin_version) {
+        return Ok(());
+    }
+    let (rows, errors) = scan::project_dependencies(plan.index, &plan.project);
+    if !errors.is_empty() {
+        return Err(format!(
+            "업데이트 목표 버전 확인 실패: {}",
+            errors.join("; ")
+        ));
+    }
+    for update in plan.updates.iter().filter(|update| update.pin_version) {
+        let installed = rows
+            .iter()
+            .find(|row| {
+                row.dependency.name == update.name
+                    && row.dependency.ecosystem == update.ecosystem
+                    && row.dependency.kind == update.kind
+                    && row.manifest_path == update.manifest_path
+                    && row.cargo_workspace == update.cargo_workspace
+            })
+            .and_then(|row| row.dependency.current_version.as_deref());
+        if installed != Some(update.version.as_str()) {
+            return Err(format!(
+                "{}: 목표 버전 {}과 lockfile 버전 {}이 일치하지 않습니다",
+                update.name,
+                update.version,
+                installed.unwrap_or("확인 불가")
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn execute_npm_updates(
@@ -208,12 +245,19 @@ pub fn execute_npm_updates_with(
     let selected = updates
         .iter()
         .filter(|update| update.ecosystem == Ecosystem::Npm)
-        .map(|update| (update.name.as_str(), update.kind, update.version.as_str()))
+        .map(|update| {
+            (
+                update.name.as_str(),
+                update.kind,
+                update.version.as_str(),
+                update.pin_version,
+            )
+        })
         .collect::<Vec<_>>();
     if selected.is_empty() {
         return Ok(());
     }
-    npm::update_manifest(&project_path.join("package.json"), &selected)
+    npm::update_manifest_targets(&project_path.join("package.json"), &selected)
         .map_err(|error| error.to_string())?;
     let executable = if cfg!(windows) {
         format!("{manager}.cmd")
@@ -229,6 +273,14 @@ pub fn execute_npm_updates_with(
 }
 
 fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
+    execute_cargo_updates_with(updates, run_update_command)
+}
+
+/// Injectable Cargo runner, shared by workspace and standalone upgrades.
+pub fn execute_cargo_updates_with(
+    updates: &[SelectedUpdate],
+    mut run: impl FnMut(Command, &str) -> Result<(), String>,
+) -> Result<(), String> {
     for update in updates
         .iter()
         .filter(|update| update.ecosystem == Ecosystem::Cargo)
@@ -236,7 +288,12 @@ fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
         let Some(manifest_path) = &update.manifest_path else {
             return Err(format!("{}의 Cargo.toml 경로가 없습니다", update.name));
         };
-        let package = format!("{}@{}", update.name, update.version);
+        let requirement = if update.pin_version {
+            format!("={}", update.version)
+        } else {
+            update.version.clone()
+        };
+        let package = format!("{}@{requirement}", update.name);
         if update.cargo_workspace {
             let current_version = update.current_version.as_deref().ok_or_else(|| {
                 format!(
@@ -245,7 +302,7 @@ fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
                 )
             })?;
             let current_package = format!("{}@{current_version}", update.name);
-            update_workspace_dependency(manifest_path, &update.name, &update.version)?;
+            update_workspace_dependency(manifest_path, &update.name, &requirement)?;
             let mut command = hidden_command("cargo");
             command
                 .arg("update")
@@ -255,7 +312,7 @@ fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
                 .arg(&update.version)
                 .arg("--manifest-path")
                 .arg(manifest_path);
-            run_update_command(
+            run(
                 command,
                 &format!(
                     "cargo update -p {current_package} --precise {}",
@@ -285,7 +342,7 @@ fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
                 ));
             }
         }
-        run_update_command(command, &format!("cargo add {package}"))?;
+        run(command, &format!("cargo add {package}"))?;
     }
     Ok(())
 }

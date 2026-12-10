@@ -1,4 +1,4 @@
-use super::{BlockingClient, Ecosystem, RegistryError, latest_blocking_at};
+use super::{BlockingClient, Ecosystem, RegistryError, latest_blocking_at, versions_blocking_at};
 use crate::http_fixture::MockHttp;
 use std::time::Duration;
 
@@ -65,5 +65,36 @@ fn response_mapping_supports_npm_and_crates_and_sends_user_agent() {
                 .to_ascii_lowercase()
                 .contains("user-agent: deppilot/")
         );
+    }
+}
+
+#[test]
+fn version_catalog_excludes_deprecated_npm_and_yanked_cargo_releases() {
+    for (ecosystem, body) in [
+        (
+            Ecosystem::Npm,
+            r#"{"versions":{"1.2.3":{},"1.2.4":{"deprecated":""},"2.0.0":{"deprecated":"unsafe"}}}"#,
+        ),
+        (
+            Ecosystem::Cargo,
+            r#"{"versions":[{"num":"1.2.3","yanked":false},{"num":"1.2.4","yanked":false},{"num":"2.0.0","yanked":true}]}"#,
+        ),
+    ] {
+        let server = MockHttp::new(200, body, false);
+        let mut versions = versions_blocking_at(&client(), ecosystem, &server.url).unwrap();
+        versions.sort();
+        assert_eq!(versions, vec!["1.2.3", "1.2.4"]);
+    }
+}
+
+#[test]
+fn invalid_version_catalogs_and_http_failures_block_target_resolution() {
+    for ecosystem in [Ecosystem::Npm, Ecosystem::Cargo] {
+        for body in ["{}", r#"{"versions":null}"#, "{broken"] {
+            let server = MockHttp::new(200, body, false);
+            assert!(versions_blocking_at(&client(), ecosystem, &server.url).is_err());
+        }
+        let server = MockHttp::new(503, "{}", false);
+        assert!(versions_blocking_at(&client(), ecosystem, &server.url).is_err());
     }
 }

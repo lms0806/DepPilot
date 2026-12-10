@@ -78,8 +78,19 @@ pub fn update_manifest(
     path: &Path,
     updates: &[(&str, DependencyKind, &str)],
 ) -> Result<(), NpmError> {
+    let updates = updates
+        .iter()
+        .map(|&(name, kind, version)| (name, kind, version, false))
+        .collect::<Vec<_>>();
+    update_manifest_targets(path, &updates)
+}
+
+pub fn update_manifest_targets(
+    path: &Path,
+    updates: &[(&str, DependencyKind, &str, bool)],
+) -> Result<(), NpmError> {
     let mut manifest: serde_json::Value = serde_json::from_str(&fs::read_to_string(path)?)?;
-    for &(name, kind, version) in updates {
+    for &(name, kind, version, pin_version) in updates {
         let section = match kind {
             DependencyKind::Direct => "dependencies",
             DependencyKind::Development => "devDependencies",
@@ -99,7 +110,11 @@ pub fn update_manifest(
         })?;
         let updated = update_requirement(requirement, version)
             .map_err(|error| NpmError::Update(format!("{section}.{name}: {error}")))?;
-        *entry = serde_json::Value::String(updated);
+        *entry = serde_json::Value::String(if pin_version {
+            version.to_owned()
+        } else {
+            updated
+        });
     }
     fs::write(
         path,

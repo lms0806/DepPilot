@@ -12,6 +12,7 @@ pub(super) enum OperationKind {
     Git,
     Validation,
     Update,
+    UpdatePlanning,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -5,4 +5,5 @@ pub mod models;
 pub mod scan;
 pub mod security;
 pub mod update;
+pub mod update_target;
 pub mod validation;

@@ -10,6 +10,7 @@ use deppilot_services::{
     scan,
     security::SecurityScanService,
     update::{UpdateExecutor, UpdatePlanner},
+    update_target::UpdateTarget,
     validation::{ProjectValidationResult, ValidationRunner},
 };
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path, new_project_id};
@@ -36,6 +37,7 @@ mod dashboard;
 mod dependencies;
 mod git_view;
 mod i18n;
+mod update_targets;
 use deppilot_storage::config::Language;
 mod projects;
 mod security;
@@ -83,6 +85,10 @@ pub struct DepPilotView {
     scan_warnings: Vec<deppilot_core::ScanWarning>,
     operation: OperationController,
     selected_dependencies: HashSet<String>,
+    update_target: UpdateTarget,
+    target_version_input: Entity<CommitInput>,
+    prepared_upgrade_plans: Vec<ProjectUpgradePlan>,
+    prepared_exact_version: String,
     collapsed_dependency_projects: HashSet<usize>,
     collapsed_security_projects: HashSet<String>,
     expanded_vulnerabilities: HashSet<String>,
@@ -147,6 +153,11 @@ impl DepPilotView {
             scan_warnings: Vec::new(),
             operation: OperationController::default(),
             selected_dependencies: HashSet::new(),
+            update_target: UpdateTarget::default(),
+            target_version_input: cx
+                .new(|cx| CommitInput::with_placeholder("목표 버전 (예: 1.2.3)", cx)),
+            prepared_upgrade_plans: Vec::new(),
+            prepared_exact_version: String::new(),
             collapsed_dependency_projects: HashSet::new(),
             collapsed_security_projects: HashSet::new(),
             expanded_vulnerabilities: HashSet::new(),

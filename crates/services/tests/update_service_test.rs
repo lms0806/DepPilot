@@ -196,6 +196,7 @@ fn planner_protects_selected_files_and_rejects_existing_changes() {
     }
     let selection = || {
         vec![SelectedUpdate {
+            pin_version: false,
             current_version: None,
             name: "demo".into(),
             version: "2.0.0".into(),
@@ -240,6 +241,7 @@ fn planner_rejects_empty_selection_and_cargo_without_manifest() {
             0,
             project(dir.path()),
             vec![SelectedUpdate {
+                pin_version: false,
                 current_version: None,
                 name: "demo".into(),
                 version: "1.0.0".into(),

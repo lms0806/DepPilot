@@ -180,6 +180,49 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 }
 
 const TRANSLATIONS: &[(&str, &str)] = &[
+    ("업데이트 목표", "Update target"),
+    ("PATCH만", "PATCH only"),
+    ("MINOR까지", "Up to MINOR"),
+    ("지정 버전", "Specific version"),
+    ("취약점 수정 버전", "Security fix"),
+    ("목표 버전 (예: 1.2.3)", "Target version (e.g. 1.2.3)"),
+    (
+        "선택한 모든 패키지에 같은 지정 버전을 적용합니다",
+        "Apply the same specific version to all selected packages",
+    ),
+    (
+        "최신 버전은 기존 ^·~·고정 버전 표기를 유지합니다",
+        "Latest keeps the existing ^, ~ or exact requirement style",
+    ),
+    (
+        "현재 MAJOR·MINOR 내 가장 높은 안정 버전으로 고정합니다",
+        "Pin the highest stable version within the current MAJOR and MINOR",
+    ),
+    (
+        "현재 MAJOR 내 가장 높은 안정 버전으로 고정합니다 (0.x도 MAJOR 기준)",
+        "Pin the highest stable version within the current MAJOR (including 0.x)",
+    ),
+    (
+        "현재보다 높은 공개 버전을 입력하세요. 시험판도 지정할 수 있으며 해당 버전으로 고정합니다",
+        "Enter a published version higher than the current version. Explicit prereleases are allowed. The version will be pinned",
+    ),
+    (
+        "공개된 안정 수정 후보 중 OSV 재검사에서 취약점이 없는 최소 버전으로 고정합니다",
+        "Pin the lowest published stable fix candidate with no vulnerabilities reported by an OSV recheck",
+    ),
+    (
+        "업데이트 목표 버전 확인 중...",
+        "Resolving update targets...",
+    ),
+    (
+        "목표 버전을 확인하고 업데이트 실행을 승인하세요",
+        "Review target versions and approve the update",
+    ),
+    (
+        "목표 버전이 변경되었습니다. 다시 업데이트 계획을 확인하세요",
+        "The target version changed. Preview the update plan again",
+    ),
+    (" (고정)", " (pinned)"),
     ("시작 시 보안 검사", "Check updates and security on startup"),
     (
         "앱 시작 시 선택한 프로젝트를 스캔한 뒤 최신 버전과 OSV 검사를 실행합니다.",
