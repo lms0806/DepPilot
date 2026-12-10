@@ -180,6 +180,18 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 }
 
 const TRANSLATIONS: &[(&str, &str)] = &[
+    (
+        "Git 작업은 선택 프로젝트가 속한 저장소 전체에 적용됩니다. 위 목록에서 작업 대상을 변경할 수 있습니다.",
+        "Git operations apply to the entire repository containing this project. Switch targets using the list above.",
+    ),
+    (
+        "스캔된 프로젝트 · 작업 대상을 선택하세요",
+        "Scanned projects · select a Git target",
+    ),
+    (
+        "프로젝트 탭에서 먼저 스캔하세요",
+        "Scan projects in Projects first",
+    ),
     ("현재 작업 프로젝트", "Active project"),
     ("선택된 프로젝트가 없습니다", "No project selected"),
     (

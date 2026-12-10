@@ -31,6 +31,68 @@ fn refreshed_selection(
 }
 
 impl DepPilotView {
+    fn git_project_selector(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut list = div().flex().flex_wrap().gap_2();
+        for (index, project) in self
+            .config
+            .projects
+            .iter()
+            .enumerate()
+            .filter(|(_, project)| self.scanned_project_ids.contains(&project.id))
+        {
+            let selected = self.selected_project == Some(index);
+            let name = project
+                .detected_from
+                .as_ref()
+                .filter(|root| *root != &project.name)
+                .map_or_else(
+                    || project.name.clone(),
+                    |root| format!("{root}/{}", project.name),
+                );
+            list = list.child(
+                div()
+                    .id(("git-project-select", index))
+                    .px_3()
+                    .py_2()
+                    .rounded_md()
+                    .bg(rgb(if selected { 0x1e3a5f } else { 0x111827 }))
+                    .border_1()
+                    .border_color(rgb(if selected { 0x60a5fa } else { 0x334155 }))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(0x334155)))
+                    .child(format!("{} {name}", if selected { "●" } else { "○" }))
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if this.operation.is_busy() {
+                            return;
+                        }
+                        this.selected_project = Some(index);
+                        this.selected_projects.insert(index);
+                        this.save_project_selection();
+                        this.git_status = None;
+                        this.git_diff.clear();
+                        this.git_unstaged_files.clear();
+                        this.git_staged_files.clear();
+                        this.selected_git_file = None;
+                        this.load_git_changes(cx);
+                        cx.notify();
+                    })),
+            );
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0x94a3b8))
+                    .child(i18n::text("스캔된 프로젝트 · 작업 대상을 선택하세요")),
+            )
+            .when(self.scanned_project_ids.is_empty(), |content| {
+                content.child(i18n::text("프로젝트 탭에서 먼저 스캔하세요"))
+            })
+            .child(list)
+    }
     fn git_project_banner(&self) -> gpui::Div {
         let project = self
             .selected_project
@@ -44,7 +106,7 @@ impl DepPilotView {
         div().p_3().rounded_md().bg(rgb(0x1e293b)).border_l_4().border_color(rgb(0x60a5fa))
             .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("현재 작업 프로젝트")))
             .child(div().mt_1().text_lg().child(name))
-            .child(div().mt_1().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("Git 작업은 선택 프로젝트가 속한 저장소 전체에 적용됩니다. 작업 대상을 바꾸려면 프로젝트 탭에서 선택하세요.")))
+            .child(div().mt_1().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("Git 작업은 선택 프로젝트가 속한 저장소 전체에 적용됩니다. 위 목록에서 작업 대상을 변경할 수 있습니다.")))
     }
     pub(super) fn load_git_changes(&mut self, cx: &mut Context<Self>) {
         self.start_git_operation(GitOperation::Refresh, cx);
@@ -310,6 +372,7 @@ impl DepPilotView {
                         })),
                     ),
             )
+            .child(self.git_project_selector(cx))
             .child(self.git_project_banner())
             .child(
                 div()

@@ -205,6 +205,10 @@ impl DepPilotView {
         self.status = format!("의존성 Scan 시작: 프로젝트 {}개", projects.len());
         cx.notify();
         cx.spawn(async move |view, cx| {
+            let scanned_ids = projects
+                .iter()
+                .map(|(_, project)| project.id.clone())
+                .collect();
             let total = projects.len();
             let mut rows = Vec::new();
             let mut errors = Vec::new();
@@ -232,6 +236,7 @@ impl DepPilotView {
             }
             let _ = view.update(cx, |this, cx| {
                 this.apply_dependency_scan(rows, &errors);
+                this.scanned_project_ids = scanned_ids;
                 this.operation.finish();
                 if check_network {
                     if this.dependencies.is_empty() {
