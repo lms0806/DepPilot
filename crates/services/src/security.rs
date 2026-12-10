@@ -85,7 +85,35 @@ pub struct SecurityScanResult {
     pub failures: Vec<RequestFailure>,
 }
 pub struct SecurityScanService;
+struct LatestOnlyBackend;
+impl SecurityBackend for LatestOnlyBackend {
+    fn latest(&self, ecosystem: Ecosystem, package: &str) -> Result<String, String> {
+        LiveSecurityBackend.latest(ecosystem, package)
+    }
+    fn query(&self, _: &Dependency) -> Result<Vec<Vulnerability>, String> {
+        Ok(Vec::new())
+    }
+    fn npm_audit(&self, _: &Path, _: &str) -> Result<Vec<AuditFinding>, String> {
+        Ok(Vec::new())
+    }
+    fn cargo_audit(&self, _: &Path) -> Result<Vec<AuditFinding>, String> {
+        Ok(Vec::new())
+    }
+}
 impl SecurityScanService {
+    pub fn latest_versions(
+        rows: Vec<DependencyRow>,
+        progress: impl Fn(String) + Sync,
+    ) -> SecurityScanResult {
+        Self::scan_with_progress(rows, Vec::new(), &LatestOnlyBackend, progress)
+    }
+    pub fn security_only(
+        rows: Vec<DependencyRow>,
+        projects: Vec<RegisteredProject>,
+        progress: impl Fn(String) + Sync,
+    ) -> SecurityScanResult {
+        Self::scan_impl(rows, projects, &LiveSecurityBackend, progress, false)
+    }
     pub fn scan(rows: Vec<DependencyRow>, projects: Vec<RegisteredProject>) -> SecurityScanResult {
         Self::scan_with(rows, projects, &LiveSecurityBackend)
     }
@@ -101,6 +129,15 @@ impl SecurityScanService {
         audit_projects: Vec<RegisteredProject>,
         backend: &impl SecurityBackend,
         progress: impl Fn(String) + Sync,
+    ) -> SecurityScanResult {
+        Self::scan_impl(rows, audit_projects, backend, progress, true)
+    }
+    fn scan_impl(
+        rows: Vec<DependencyRow>,
+        audit_projects: Vec<RegisteredProject>,
+        backend: &impl SecurityBackend,
+        progress: impl Fn(String) + Sync,
+        check_latest: bool,
     ) -> SecurityScanResult {
         let total = rows.len();
         let completed = Mutex::new(0_usize);
@@ -131,18 +168,20 @@ impl SecurityScanService {
                         };
                         let mut failures = Vec::new();
                         let package_key = (row.dependency.ecosystem, row.dependency.name.clone());
-                        match latest_requests.get_or_request(package_key.clone(), || {
-                            backend.latest(row.dependency.ecosystem, &row.dependency.name)
-                        }) {
-                            Ok(version) => row.latest = Some(version),
-                            Err(error) => failures.push(RequestFailure {
-                                project_id: row.project_id.clone(),
-                                project_name: row.project_name.clone(),
-                                crate_name: row.crate_name.clone(),
-                                dependency_name: row.dependency.name.clone(),
-                                request: "최신 버전 조회",
-                                message: error,
-                            }),
+                        if check_latest {
+                            match latest_requests.get_or_request(package_key.clone(), || {
+                                backend.latest(row.dependency.ecosystem, &row.dependency.name)
+                            }) {
+                                Ok(version) => row.latest = Some(version),
+                                Err(error) => failures.push(RequestFailure {
+                                    project_id: row.project_id.clone(),
+                                    project_name: row.project_name.clone(),
+                                    crate_name: row.crate_name.clone(),
+                                    dependency_name: row.dependency.name.clone(),
+                                    request: "최신 버전 조회",
+                                    message: error,
+                                }),
+                            }
                         }
                         let osv_key = (package_key, row.dependency.current_version.clone());
                         let vulnerabilities = match osv_requests

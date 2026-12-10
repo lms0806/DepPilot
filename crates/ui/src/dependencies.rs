@@ -1,5 +1,4 @@
 use super::*;
-use deppilot_services::security::LiveSecurityBackend;
 
 impl DepPilotView {
     pub(super) fn check_network(&mut self, cx: &mut Context<Self>) {
@@ -11,6 +10,7 @@ impl DepPilotView {
             return;
         }
         self.busy = true;
+        self.security_checked = false;
         self.status = "최신 버전과 취약점을 확인 중...".into();
         self.request_failures.clear();
         let rows = self.dependencies.clone();
@@ -22,17 +22,27 @@ impl DepPilotView {
         let (progress_tx, progress_rx) = mpsc::channel();
         self.track_task_progress(progress_rx, cx);
         let task = cx.background_executor().spawn(async move {
-            SecurityScanService::scan_with_progress(
-                rows,
-                audit_projects,
-                &LiveSecurityBackend,
-                |label| {
-                    let _ = progress_tx.send(label);
-                },
-            )
+            SecurityScanService::latest_versions(rows, |label| {
+                let _ = progress_tx.send(label.replace("버전·OSV 검사", "최신 버전 조회"));
+            })
         });
         cx.spawn(async move |view, cx| {
-            let result = task.await;
+            let latest = task.await;
+            let _ = view.update(cx, |this, cx| {
+                this.dependencies = latest.dependencies.clone();
+                this.request_failures = latest.failures.clone();
+                this.status = i18n::text("최신 버전 조회 완료 · 보안 검사 진행 중...");
+                cx.notify();
+            });
+            let (security_tx, security_rx) = mpsc::channel();
+            let _ = view.update(cx, |this, cx| this.track_task_progress(security_rx, cx));
+            let task = cx.background_executor().spawn(async move {
+                SecurityScanService::security_only(latest.dependencies, audit_projects, |label| {
+                    let _ = security_tx.send(label.replace("버전·OSV 검사", "OSV 검사"));
+                })
+            });
+            let mut result = task.await;
+            result.failures.extend(latest.failures);
             let _ = view.update(cx, |this, cx| {
                 this.dependencies = result.dependencies;
                 this.vulnerabilities = result.findings;

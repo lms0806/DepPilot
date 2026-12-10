@@ -181,6 +181,12 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 
 const TRANSLATIONS: &[(&str, &str)] = &[
     (
+        "최신 버전 조회 완료 · 보안 검사 진행 중...",
+        "Latest versions loaded · security checks in progress...",
+    ),
+    ("최신 버전 조회 진행 중", "Checking latest versions"),
+    ("OSV 검사 진행 중", "Checking OSV vulnerabilities"),
+    (
         "이 버전을 사용하는 라이브러리",
         "Libraries using this version",
     ),
