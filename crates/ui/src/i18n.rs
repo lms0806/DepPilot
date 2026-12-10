@@ -180,6 +180,12 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 }
 
 const TRANSLATIONS: &[(&str, &str)] = &[
+    ("현재 작업 프로젝트", "Active project"),
+    ("선택된 프로젝트가 없습니다", "No project selected"),
+    (
+        "Git 작업은 선택 프로젝트가 속한 저장소 전체에 적용됩니다. 작업 대상을 바꾸려면 프로젝트 탭에서 선택하세요.",
+        "Git operations apply to the entire repository containing this project. Select a different project in Projects to change the target.",
+    ),
     ("업데이트 목표", "Update target"),
     ("PATCH만", "PATCH only"),
     ("MINOR까지", "Up to MINOR"),

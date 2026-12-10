@@ -31,6 +31,21 @@ fn refreshed_selection(
 }
 
 impl DepPilotView {
+    fn git_project_banner(&self) -> gpui::Div {
+        let project = self
+            .selected_project
+            .and_then(|index| self.config.projects.get(index));
+        let name = project
+            .map(|project| match &project.detected_from {
+                Some(root) if root != &project.name => format!("{root}/{}", project.name),
+                _ => project.name.clone(),
+            })
+            .unwrap_or_else(|| i18n::text("선택된 프로젝트가 없습니다"));
+        div().p_3().rounded_md().bg(rgb(0x1e293b)).border_l_4().border_color(rgb(0x60a5fa))
+            .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("현재 작업 프로젝트")))
+            .child(div().mt_1().text_lg().child(name))
+            .child(div().mt_1().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("Git 작업은 선택 프로젝트가 속한 저장소 전체에 적용됩니다. 작업 대상을 바꾸려면 프로젝트 탭에서 선택하세요.")))
+    }
     pub(super) fn load_git_changes(&mut self, cx: &mut Context<Self>) {
         self.start_git_operation(GitOperation::Refresh, cx);
     }
@@ -295,6 +310,7 @@ impl DepPilotView {
                         })),
                     ),
             )
+            .child(self.git_project_banner())
             .child(
                 div()
                     .flex()
