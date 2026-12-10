@@ -107,25 +107,10 @@ pub struct DepPilotView {
 impl DepPilotView {
     fn new(cx: &mut Context<Self>) -> Self {
         let config_path = default_config_path().unwrap_or_else(|_| PathBuf::from("config.json"));
-        let (mut config, status) = match AppConfig::load(&config_path) {
+        let (config, status) = match AppConfig::load(&config_path) {
             Ok(c) => (c, "준비됨".into()),
             Err(e) => (AppConfig::default(), format!("설정 로드 실패: {e}")),
         };
-        for project in &mut config.projects {
-            if project.detected_from.is_some() {
-                continue;
-            }
-            let Ok(repository_root) = git::repository_root(&project.path) else {
-                continue;
-            };
-            if repository_root == project.path {
-                continue;
-            }
-            project.detected_from = repository_root
-                .file_name()
-                .and_then(|name| name.to_str())
-                .map(str::to_owned);
-        }
         i18n::set_korean(config.settings.language == Language::Korean);
         let selected_projects = config
             .projects
@@ -189,7 +174,41 @@ impl DepPilotView {
             view.scan_selected();
         }
         view.restart_auto_check(cx);
+        view.load_project_roots(cx);
         view
+    }
+    fn load_project_roots(&self, cx: &mut Context<Self>) {
+        let projects = self.config.projects.clone();
+        let task = cx.background_executor().spawn(async move {
+            projects
+                .into_iter()
+                .filter_map(|project| {
+                    if project.detected_from.is_some() {
+                        return None;
+                    }
+                    let root = git::repository_root(&project.path).ok()?;
+                    if root == project.path {
+                        return None;
+                    }
+                    let name = root.file_name()?.to_str()?.to_owned();
+                    Some((project.id, project.path, name))
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |view, cx| {
+            let roots = task.await;
+            let _ = view.update(cx, |this, cx| {
+                for (id, path, name) in roots {
+                    if let Some(project) = this.config.projects.iter_mut().find(|project| {
+                        project.id == id && project.path == path && project.detected_from.is_none()
+                    }) {
+                        project.detected_from = Some(name);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
     fn save(&mut self) {
         self.status = match self.config.save(&self.config_path) {
@@ -198,6 +217,11 @@ impl DepPilotView {
         };
     }
     fn save_project_selection(&mut self) {
+        self.git_status = None;
+        self.git_diff.clear();
+        self.git_unstaged_files.clear();
+        self.git_staged_files.clear();
+        self.selected_git_file = None;
         self.config.selected_project_ids = self
             .selected_projects
             .iter()
@@ -366,6 +390,6 @@ impl Render for DepPilotView {
 pub fn open(cx: &mut App) {
     commit_input::bind_keys(cx);
     cx.open_window(Default::default(), |_, cx| cx.new(DepPilotView::new))
-        .expect("DepPilot 창을 열지 못했습니다");
+        .detach_and_log_err(cx);
     cx.activate(true);
 }

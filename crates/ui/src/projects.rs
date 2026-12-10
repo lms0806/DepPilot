@@ -28,15 +28,39 @@ impl DepPilotView {
         });
         cx.spawn(async move |view, cx| {
             if let Ok(Ok(Some(paths))) = receiver.await {
-                let _ = view.update(cx, |this, cx| {
+                let options = view.update(cx, |this, cx| {
                     if this.block_project_changes() {
                         cx.notify();
-                        return;
+                        return None;
                     }
+                    this.busy = true;
+                    this.status = "폴더 탐색 진행 중...".into();
+                    cx.notify();
+                    Some(ScanOptions {
+                        same_file_system: this.config.settings.same_file_system,
+                        ..ScanOptions::default()
+                    })
+                });
+                let Ok(Some(options)) = options else {
+                    return;
+                };
+                let task = cx.background_executor().spawn(async move {
+                    let scanner = ProjectScanner::new(options);
+                    paths
+                        .into_iter()
+                        .map(|path| {
+                            let report = scanner.scan_with_report(&path);
+                            (path, report)
+                        })
+                        .collect::<Vec<_>>()
+                });
+                let reports = task.await;
+                let _ = view.update(cx, |this, cx| {
+                    this.busy = false;
                     let mut added: usize = 0;
                     this.scan_warnings.clear();
-                    for path in paths {
-                        added = added.saturating_add(this.register_path(&path));
+                    for (path, report) in reports {
+                        added = added.saturating_add(this.register_report(&path, report));
                     }
                     this.save();
                     this.status = format!("프로젝트 {added}개를 등록했습니다");
@@ -50,15 +74,7 @@ impl DepPilotView {
         })
         .detach();
     }
-    pub(super) fn register_path(&mut self, root: &Path) -> usize {
-        if self.block_project_changes() {
-            return 0;
-        }
-        let report = ProjectScanner::new(ScanOptions {
-            same_file_system: self.config.settings.same_file_system,
-            ..ScanOptions::default()
-        })
-        .scan_with_report(root);
+    fn register_report(&mut self, root: &Path, report: deppilot_core::ScanReport) -> usize {
         let had_warnings = !report.warnings.is_empty();
         self.scan_warnings.extend(report.warnings);
         let detected = report.projects;
@@ -184,9 +200,11 @@ impl DepPilotView {
         self.vulnerabilities.clear();
         self.request_failures.clear();
         self.security_checked = false;
-        if self.selected_project.is_some() {
-            self.load_git_changes();
-        }
+        self.git_status = None;
+        self.git_diff.clear();
+        self.git_unstaged_files.clear();
+        self.git_staged_files.clear();
+        self.selected_git_file = None;
         self.status = if errors.is_empty() {
             format!(
                 "프로젝트 {}개에서 의존성 {}개를 찾았습니다",
@@ -248,7 +266,11 @@ impl DepPilotView {
         self.collapsed_dependency_projects.insert(project_index);
         self.upgrade_confirmation = false;
         if self.selected_project == Some(project_index) {
-            self.load_git_changes();
+            self.git_status = None;
+            self.git_diff.clear();
+            self.git_unstaged_files.clear();
+            self.git_staged_files.clear();
+            self.selected_git_file = None;
         }
         self.status = if errors.is_empty() {
             "업데이트한 프로젝트의 의존성만 다시 읽었습니다".into()

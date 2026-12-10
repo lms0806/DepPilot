@@ -150,7 +150,7 @@ impl DepPilotView {
                         .unwrap_or_else(|index| index);
                     this.security_text_selection = Some((down_key.clone(), index, index));
                     this.security_text_dragging = true;
-                    window.focus(&this.security_text_focus);
+                    window.focus(&this.security_text_focus, cx);
                     cx.notify();
                 }),
             )

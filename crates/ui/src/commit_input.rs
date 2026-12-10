@@ -198,7 +198,7 @@ impl CommitInput {
         }
     }
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus.focus(window);
+        self.focus.focus(window, cx);
         self.selecting = true;
         let at = self.index_at(event.position);
         if event.modifiers.shift {
@@ -372,12 +372,6 @@ struct PaintState {
     cursor: Option<PaintQuad>,
     selection: Option<PaintQuad>,
 }
-impl IntoElement for InputElement {
-    type Element = Self;
-    fn into_element(self) -> Self {
-        self
-    }
-}
 impl Element for InputElement {
     type RequestLayoutState = ();
     type PrepaintState = PaintState;
@@ -513,9 +507,14 @@ impl Element for InputElement {
         if let Some(q) = state.selection.take() {
             window.paint_quad(q);
         }
-        let _paint_result = state
-            .line
-            .paint(bounds.origin, window.line_height(), window, cx);
+        let _paint_result = state.line.paint(
+            bounds.origin,
+            window.line_height(),
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
         if focus.is_focused(window)
             && let Some(q) = state.cursor.take()
         {

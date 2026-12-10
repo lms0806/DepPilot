@@ -28,6 +28,18 @@ pub(super) fn status(value: &str) -> String {
 }
 
 fn english_status(value: &str) -> String {
+    if value == "폴더 탐색 진행 중..." {
+        return "Discovering projects...".into();
+    }
+    if value == "Git 작업 진행 중..." {
+        return "Git operation in progress...".into();
+    }
+    if let Some(error) = value.strip_prefix("Commit 완료 · Git 새로고침 실패: ") {
+        return format!("Commit complete · Git refresh failed: {error}");
+    }
+    if let Some(error) = value.strip_prefix("Git 작업 실패: ") {
+        return format!("Git operation failed: {error}");
+    }
     for (source, target) in STATUS_TEMPLATES {
         let parts = source.split("{}").collect::<Vec<_>>();
         let Some(first) = parts.first() else {

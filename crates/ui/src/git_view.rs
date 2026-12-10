@@ -1,143 +1,174 @@
 use super::*;
 
+enum GitOperation {
+    Refresh,
+    Diff(String, bool),
+    Stage(String, bool),
+    Commit(String),
+}
+
+fn refreshed_selection(
+    previous: Option<String>,
+    previous_staged: bool,
+    unstaged: &[ChangedFile],
+    staged: &[ChangedFile],
+) -> (Option<String>, bool) {
+    let files = if previous_staged { staged } else { unstaged };
+    if previous
+        .as_ref()
+        .is_some_and(|path| files.iter().any(|file| &file.path == path))
+    {
+        return (previous, previous_staged);
+    }
+    if let Some(file) = unstaged.first() {
+        (Some(file.path.clone()), false)
+    } else {
+        (
+            staged.first().map(|file| file.path.clone()),
+            !staged.is_empty(),
+        )
+    }
+}
+
 impl DepPilotView {
-    pub(super) fn load_git_changes(&mut self) {
-        let Some(index) = self.selected_project else {
-            self.status = "프로젝트를 먼저 선택하세요".into();
-            return;
-        };
-        let Some(project_path) = self
-            .config
-            .projects
-            .get(index)
-            .map(|project| project.path.clone())
-        else {
-            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
-            return;
-        };
-        let unstaged = git::changed_files(&project_path, false);
-        let staged = git::changed_files(&project_path, true);
-        let (Ok(unstaged), Ok(staged)) = (unstaged, staged) else {
-            self.status = "Git 변경 파일 조회에 실패했습니다".into();
-            return;
-        };
-        let previous_path = self.selected_git_file.take();
-        let previous_staged = self.git_diff_staged;
-        self.git_unstaged_files = unstaged;
-        self.git_staged_files = staged;
-        self.git_status = git::status(&project_path).ok();
-        let previous_exists = previous_path.as_ref().is_some_and(|path| {
-            let files = if previous_staged {
-                &self.git_staged_files
-            } else {
-                &self.git_unstaged_files
-            };
-            files.iter().any(|file| &file.path == path)
-        });
-        let (selection, selection_staged) = if previous_exists {
-            (previous_path, previous_staged)
-        } else if let Some(file) = self.git_unstaged_files.first() {
-            (Some(file.path.clone()), false)
-        } else if let Some(file) = self.git_staged_files.first() {
-            (Some(file.path.clone()), true)
-        } else {
-            (None, false)
-        };
-        self.selected_git_file = selection.clone();
-        self.git_diff_staged = selection_staged;
-        self.git_diff = match selection {
-            Some(path) => git::diff_file(&project_path, &path, selection_staged)
-                .unwrap_or_else(|error| format!("diff 조회 실패: {error}")),
-            None => String::new(),
-        };
-        self.status = format!(
-            "Changes {}개 · Staged {}개",
-            self.git_unstaged_files.len(),
-            self.git_staged_files.len()
-        );
+    pub(super) fn load_git_changes(&mut self, cx: &mut Context<Self>) {
+        self.start_git_operation(GitOperation::Refresh, cx);
     }
-    pub(super) fn select_git_file(&mut self, path: String, staged: bool) {
-        let Some(index) = self.selected_project else {
-            return;
-        };
-        let Some(project_path) = self.config.projects.get(index).map(|project| &project.path)
-        else {
-            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
-            return;
-        };
-        self.git_diff = git::diff_file(project_path, &path, staged)
-            .unwrap_or_else(|error| format!("diff 조회 실패: {error}"));
-        self.selected_git_file = Some(path);
-        self.git_diff_staged = staged;
+
+    fn select_git_file(&mut self, path: String, staged: bool, cx: &mut Context<Self>) {
+        self.start_git_operation(GitOperation::Diff(path, staged), cx);
     }
-    pub(super) fn toggle_file_stage(&mut self, path: &str, staged: bool) {
-        let Some(project_index) = self.selected_project else {
-            self.status = "프로젝트를 먼저 선택하세요".into();
-            return;
-        };
-        let Some(project_path) = self
-            .config
-            .projects
-            .get(project_index)
-            .map(|project| project.path.clone())
-        else {
-            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
-            return;
-        };
-        let result = if staged {
-            git::unstage_file(&project_path, path)
-        } else {
-            git::stage_file(&project_path, path)
-        };
-        match result {
-            Ok(()) => {
-                self.selected_git_file = Some(path.to_owned());
-                self.git_diff_staged = !staged;
-                self.load_git_changes();
-                self.status = format!(
-                    "{}: {path}",
-                    if staged {
-                        "Unstage 완료"
-                    } else {
-                        "Stage 완료"
-                    }
-                );
-            }
-            Err(error) => {
-                self.status = format!("{} 실패: {error}", if staged { "Unstage" } else { "Stage" });
-            }
-        }
+
+    fn toggle_file_stage(&mut self, path: &str, staged: bool, cx: &mut Context<Self>) {
+        self.start_git_operation(GitOperation::Stage(path.to_owned(), staged), cx);
     }
-    pub(super) fn execute_commit(&mut self, cx: &mut Context<Self>) {
-        let Some(index) = self.selected_project else {
-            self.status = "프로젝트를 먼저 선택하세요".into();
-            cx.notify();
-            return;
-        };
+
+    fn execute_commit(&mut self, cx: &mut Context<Self>) {
         let message = self.commit_input.read(cx).text().trim().to_owned();
         if message.is_empty() {
             self.status = "커밋 메시지를 입력하세요".into();
             cx.notify();
             return;
         }
-        let Some(project_path) = self
-            .config
-            .projects
-            .get(index)
-            .map(|project| project.path.clone())
+        self.start_git_operation(GitOperation::Commit(message), cx);
+    }
+
+    fn start_git_operation(&mut self, operation: GitOperation, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(project) = self
+            .selected_project
+            .and_then(|index| self.config.projects.get(index))
+            .cloned()
         else {
-            self.status = "선택한 프로젝트를 찾을 수 없습니다".into();
-            cx.notify();
+            self.status = "프로젝트를 먼저 선택하세요".into();
             return;
         };
-        match git::commit(&project_path, &message) {
-            Ok(summary) => {
-                self.commit_input.update(cx, |input, cx| input.clear(cx));
-                self.load_git_changes();
-                self.status = format!("Commit 완료: {summary}");
-            }
-            Err(error) => self.status = format!("Commit 실패: {error}"),
-        }
+        self.busy = true;
+        self.status = "Git 작업 진행 중...".into();
+        let previous = self.selected_git_file.clone();
+        let previous_staged = self.git_diff_staged;
+        let original_message = self.commit_input.read(cx).text().to_owned();
+        let task = cx.background_executor().spawn(async move {
+            let mut selection = previous;
+            let mut staged_selection = previous_staged;
+            let mut committed = false;
+            let outcome = (|| -> Result<_, String> {
+                let message = match operation {
+                    GitOperation::Refresh => None,
+                    GitOperation::Diff(path, staged) => {
+                        selection = Some(path);
+                        staged_selection = staged;
+                        None
+                    }
+                    GitOperation::Stage(path, staged) => {
+                        if staged {
+                            git::unstage_file(&project.path, &path)
+                        } else {
+                            git::stage_file(&project.path, &path)
+                        }
+                        .map_err(|error| error.to_string())?;
+                        selection = Some(path);
+                        staged_selection = !staged;
+                        Some(if staged {
+                            "Unstage 완료".to_owned()
+                        } else {
+                            "Stage 완료".to_owned()
+                        })
+                    }
+                    GitOperation::Commit(message) => {
+                        let summary = git::commit(&project.path, &message)
+                            .map_err(|error| error.to_string())?;
+                        committed = true;
+                        Some(format!("Commit 완료: {summary}"))
+                    }
+                };
+                let unstaged =
+                    git::changed_files(&project.path, false).map_err(|error| error.to_string())?;
+                let staged =
+                    git::changed_files(&project.path, true).map_err(|error| error.to_string())?;
+                let status = git::status(&project.path).map_err(|error| error.to_string())?;
+                (selection, staged_selection) =
+                    refreshed_selection(selection, staged_selection, &unstaged, &staged);
+                let diff = match &selection {
+                    Some(path) => git::diff_file(&project.path, path, staged_selection)
+                        .map_err(|error| error.to_string())?,
+                    None => String::new(),
+                };
+                Ok((
+                    unstaged,
+                    staged,
+                    status,
+                    selection,
+                    staged_selection,
+                    diff,
+                    message,
+                ))
+            })();
+            (project, committed, outcome)
+        });
+        cx.spawn(async move |view, cx| {
+            let (project, committed, outcome) = task.await;
+            let _ = view.update(cx, |this, cx| {
+                this.busy = false;
+                let current = this
+                    .selected_project
+                    .and_then(|index| this.config.projects.get(index));
+                if !current
+                    .is_some_and(|current| current.id == project.id && current.path == project.path)
+                {
+                    cx.notify();
+                    return;
+                }
+                if committed && this.commit_input.read(cx).text() == original_message {
+                    this.commit_input.update(cx, |input, cx| input.clear(cx));
+                }
+                match outcome {
+                    Ok((unstaged, staged, status, selection, staged_selection, diff, message)) => {
+                        this.status = message.unwrap_or_else(|| {
+                            format!("Changes {}개 · Staged {}개", unstaged.len(), staged.len())
+                        });
+                        this.git_unstaged_files = unstaged;
+                        this.git_staged_files = staged;
+                        this.git_status = Some(status);
+                        this.selected_git_file = selection;
+                        this.git_diff_staged = staged_selection;
+                        this.git_diff = diff;
+                    }
+                    Err(error) => {
+                        this.git_diff.clear();
+                        this.status = if committed {
+                            format!("Commit 완료 · Git 새로고침 실패: {error}")
+                        } else {
+                            format!("Git 작업 실패: {error}")
+                        };
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -211,13 +242,13 @@ impl DepPilotView {
                                     .child(if staged { "−" } else { "+" })
                                     .on_click(cx.listener(move |this, _, _, cx| {
                                         cx.stop_propagation();
-                                        this.toggle_file_stage(&action_path, staged);
+                                        this.toggle_file_stage(&action_path, staged, cx);
                                         cx.notify();
                                     })),
                             ),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.select_git_file(path.clone(), staged);
+                        this.select_git_file(path.clone(), staged, cx);
                         cx.notify();
                     })),
             );
@@ -251,7 +282,7 @@ impl DepPilotView {
                     .child(div().text_2xl().child("Git Diff"))
                     .child(
                         Self::button("새로고침").on_click(cx.listener(|this, _, _, cx| {
-                            this.load_git_changes();
+                            this.load_git_changes(cx);
                             cx.notify();
                         })),
                     ),
@@ -395,3 +426,7 @@ pub(super) fn render_diff(diff: &str) -> gpui::Stateful<gpui::Div> {
     }
     viewer
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/git_view_test.rs"]
+mod tests;

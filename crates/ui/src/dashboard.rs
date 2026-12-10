@@ -41,6 +41,9 @@ impl DepPilotView {
             .child(i18n::text(label))
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.page = page;
+                if page == Page::Git {
+                    this.load_git_changes(cx);
+                }
                 cx.notify();
             }))
     }
