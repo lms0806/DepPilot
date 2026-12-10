@@ -1,9 +1,9 @@
 use deppilot_core::{PackageManagerError, detect_package_manager, process::hidden_command};
 use serde::Deserialize;
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs,
-    io::{Error as IoError, Read},
+    io::{Error as IoError, ErrorKind, Read},
     path::{Path, PathBuf},
     process::{Child, Stdio},
     sync::{
@@ -103,15 +103,37 @@ pub fn detect_commands(project_path: &Path) -> Result<Vec<ValidationCommand>, Va
     Ok(commands)
 }
 
-fn abbreviated_output(stdout: &[u8], stderr: &[u8]) -> String {
-    let combined = format!(
-        "{}{}",
-        String::from_utf8_lossy(stdout),
-        String::from_utf8_lossy(stderr)
-    );
+// Four bytes per displayed Unicode scalar, independently bounded for each pipe.
+const OUTPUT_BUFFER_BYTES: usize = 16_000;
+
+#[derive(Default)]
+struct OutputTail {
+    bytes: VecDeque<u8>,
+    truncated: bool,
+}
+
+impl OutputTail {
+    fn text(&self) -> String {
+        let bytes = self.bytes.iter().copied().collect::<Vec<_>>();
+        // A byte boundary may cut a valid UTF-8 character. Discard only its
+        // remaining continuation bytes; retain lossy decoding for invalid input.
+        let start = if self.truncated {
+            bytes
+                .iter()
+                .take_while(|byte| **byte & 0xc0 == 0x80)
+                .count()
+        } else {
+            0
+        };
+        String::from_utf8_lossy(bytes.get(start..).unwrap_or_default()).into_owned()
+    }
+}
+
+fn abbreviated_output(stdout: &OutputTail, stderr: &OutputTail) -> String {
+    let combined = format!("{}{}", stdout.text(), stderr.text());
     let trimmed = combined.trim();
     let character_count = trimmed.chars().count();
-    if character_count <= 4_000 {
+    if character_count <= 4_000 && !stdout.truncated && !stderr.truncated {
         trimmed.to_owned()
     } else {
         let tail = trimmed
@@ -130,12 +152,32 @@ pub fn run(project_path: &Path) -> Result<Vec<ValidationResult>, ValidationError
         .collect()
 }
 
-fn read_output<T: Read + Send + 'static>(mut reader: T) -> JoinHandle<Vec<u8>> {
-    thread::spawn(move || {
-        let mut output = Vec::new();
-        let _ = reader.read_to_end(&mut output);
-        output
-    })
+fn collect_output(mut reader: impl Read) -> OutputTail {
+    let mut output = OutputTail {
+        bytes: VecDeque::with_capacity(OUTPUT_BUFFER_BYTES),
+        truncated: false,
+    };
+    let mut chunk = [0_u8; 4_096];
+    loop {
+        let count = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(count) => count,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        };
+        for byte in chunk.iter().take(count) {
+            if output.bytes.len() == OUTPUT_BUFFER_BYTES {
+                output.bytes.pop_front();
+                output.truncated = true;
+            }
+            output.bytes.push_back(*byte);
+        }
+    }
+    output
+}
+
+fn read_output<T: Read + Send + 'static>(reader: T) -> JoinHandle<OutputTail> {
+    thread::spawn(move || collect_output(reader))
 }
 
 fn terminate_process_tree(child: &mut Child) {
@@ -249,3 +291,7 @@ pub fn run_project(project_name: String, project_path: PathBuf) -> ProjectValida
         },
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/validation_output_test.rs"]
+mod tests;
