@@ -286,6 +286,83 @@ pub fn commit(repo: &Path, message: &str) -> Result<String, GitError> {
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
+pub fn push(repo: &Path) -> Result<String, GitError> {
+    let root = repository_root(repo)?;
+    let output = hidden_command("git")
+        .current_dir(&root)
+        .args(["symbolic-ref", "--quiet", "--short", "HEAD"])
+        .output()?;
+    command_result(&output)?;
+    let branch = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    let config = |key: &str| -> Result<Option<String>, GitError> {
+        let output = hidden_command("git")
+            .current_dir(&root)
+            .args(["config", "--get", key])
+            .output()?;
+        if output.status.code() == Some(1) {
+            return Ok(None);
+        }
+        command_result(&output)?;
+        Ok(Some(
+            String::from_utf8_lossy(&output.stdout).trim().to_owned(),
+        ))
+    };
+    let remote = config(&format!("branch.{branch}.remote"))?;
+    let merge = config(&format!("branch.{branch}.merge"))?;
+    let upstream = remote.is_some() && merge.is_some();
+    let remote = match remote {
+        Some(remote) => remote,
+        None => {
+            let output = hidden_command("git")
+                .current_dir(&root)
+                .arg("remote")
+                .output()?;
+            command_result(&output)?;
+            let text = String::from_utf8_lossy(&output.stdout);
+            let remotes = text.lines().collect::<Vec<_>>();
+            if remotes.contains(&"origin") {
+                "origin".to_owned()
+            } else if let [remote] = remotes.as_slice() {
+                (*remote).to_owned()
+            } else {
+                return Err(GitError::Failed(
+                    "Configure an upstream branch or a single remote before pushing.".into(),
+                ));
+            }
+        }
+    };
+    if remote == "." {
+        return Err(GitError::Failed(
+            "The upstream points to the local repository, not a remote.".into(),
+        ));
+    }
+    let destination = merge.unwrap_or_else(|| format!("refs/heads/{branch}"));
+    if !destination.starts_with("refs/heads/") {
+        return Err(GitError::Failed(
+            "Push destination must be a branch.".into(),
+        ));
+    }
+    let mut command = hidden_command("git");
+    command
+        .current_dir(&root)
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GCM_INTERACTIVE", "Never")
+        .arg("push");
+    if !upstream {
+        command.arg("--set-upstream");
+    }
+    let output = command
+        .arg("--")
+        .arg(&remote)
+        .arg(format!("HEAD:{destination}"))
+        .output()?;
+    command_result(&output)?;
+    Ok(format!(
+        "Push complete: {branch} → {remote}/{destination}\n{}",
+        String::from_utf8_lossy(&output.stderr).trim()
+    ))
+}
+
 fn validate_relative_path(path: &str) -> Result<&Path, GitError> {
     let relative = Path::new(path);
     if relative.as_os_str().is_empty()

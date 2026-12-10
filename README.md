@@ -95,6 +95,8 @@ Node.js의 audit는 npm·pnpm·Yarn·Bun을 지원합니다. 프로젝트에서 
 
 커밋에는 stage한 변경만 포함됩니다.
 
+커밋을 원격에 전송하려면 Git 탭의 `Push`를 누릅니다. 현재 브랜치의 upstream으로 전송하며, upstream이 없으면 `origin` 또는 유일한 원격 저장소에 같은 이름의 브랜치를 만들고 연결합니다. 원격이 모호하거나 detached HEAD이면 오류를 표시합니다. 강제 push는 하지 않습니다. 인증이 필요하면 Git 자격 증명 설정을 먼저 완료하세요.
+
 ## 자동 검사
 
 Settings의 `Check updates and security on startup`(시작 시 보안 검사)은 기본으로 꺼져 있습니다. 앱을 시작하면 저장된 선택 프로젝트를 스캔한 뒤 최신 버전·OSV·audit 검사를 실행합니다. 끄면 시작 시 스캔만 실행하며, 선택한 설정은 재실행 후에도 유지됩니다. 아래의 주기적 자동 검사와는 별개입니다.

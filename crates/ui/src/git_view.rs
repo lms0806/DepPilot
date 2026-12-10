@@ -5,6 +5,7 @@ enum GitOperation {
     Diff(String, bool),
     Stage(String, bool),
     Commit(String),
+    Push,
 }
 
 fn refreshed_selection(
@@ -31,6 +32,53 @@ fn refreshed_selection(
 }
 
 impl DepPilotView {
+    fn git_commit_card(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let can_commit = !self.operation.is_busy() && !self.git_staged_files.is_empty();
+        div()
+            .p_4()
+            .rounded_lg()
+            .bg(rgb(0x172033))
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(div().child(i18n::text("커밋 준비")))
+                    .child(div().text_sm().text_color(rgb(0x94a3b8)).child(format!(
+                        "{} {}",
+                        self.git_staged_files.len(),
+                        i18n::text("개 파일이 커밋에 포함됩니다")
+                    ))),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .id("commit-message-input")
+                            .flex_1()
+                            .min_w_0()
+                            .child(self.commit_input.clone()),
+                    )
+                    .child(
+                        Self::button("Commit")
+                            .bg(rgb(if can_commit { 0x2563eb } else { 0x334155 }))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                if !this.operation.is_busy() && !this.git_staged_files.is_empty() {
+                                    this.execute_commit(cx);
+                                }
+                            })),
+                    ),
+            )
+            .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text(
+                "파일의 +로 커밋에 포함하고, −로 제외하세요. 메시지를 입력한 뒤 커밋합니다.",
+            )))
+    }
     fn git_project_selector(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_wrap().gap_2();
         let mut roots = HashSet::new();
@@ -149,6 +197,7 @@ impl DepPilotView {
             GitOperation::Stage(path, true) => format!("Git unstage 중: {path}"),
             GitOperation::Stage(path, false) => format!("Git stage 중: {path}"),
             GitOperation::Commit(_) => format!("Git 커밋 중: {}", project.name),
+            GitOperation::Push => format!("Pushing: {}", project.name),
         };
         let previous = self.selected_git_file.clone();
         let previous_staged = self.git_diff_staged;
@@ -160,6 +209,9 @@ impl DepPilotView {
             let outcome = (|| -> Result<_, String> {
                 let message = match operation {
                     GitOperation::Refresh => None,
+                    GitOperation::Push => {
+                        Some(git::push(&project.path).map_err(|error| error.to_string())?)
+                    }
                     GitOperation::Diff(path, staged) => {
                         selection = Some(path);
                         staged_selection = staged;
@@ -356,7 +408,11 @@ impl DepPilotView {
                 if status.is_clean() {
                     "Working tree clean".into()
                 } else {
-                    status.entries.join("\n")
+                    format!(
+                        "{} {}",
+                        self.git_unstaged_files.len(),
+                        i18n::text("개 변경 파일")
+                    )
                 },
             ),
             None => ("선택 없음".into(), "프로젝트를 선택하고 Scan하세요.".into()),
@@ -372,41 +428,49 @@ impl DepPilotView {
                     .flex()
                     .justify_between()
                     .items_center()
-                    .child(div().text_2xl().child("Git Diff"))
                     .child(
-                        Self::button("새로고침").on_click(cx.listener(|this, _, _, cx| {
-                            this.load_git_changes(cx);
-                            cx.notify();
-                        })),
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_1()
+                            .child(div().text_2xl().child("Git"))
+                            .child(
+                                div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text(
+                                    "변경사항을 확인하고 커밋할 파일을 선택하세요",
+                                )),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .child(Self::button("Push").bg(rgb(0x2563eb)).on_click(cx.listener(
+                                |this, _, _, cx| this.start_git_operation(GitOperation::Push, cx),
+                            )))
+                            .child(Self::button("새로고침").on_click(cx.listener(
+                                |this, _, _, cx| {
+                                    this.load_git_changes(cx);
+                                    cx.notify();
+                                },
+                            ))),
                     ),
             )
             .child(self.git_project_selector(cx))
             .child(self.git_project_banner())
-            .child(
-                div()
-                    .flex()
-                    .gap_2()
-                    .child(
-                        div()
-                            .id("commit-message-input")
-                            .flex_1()
-                            .child(self.commit_input.clone()),
-                    )
-                    .child(
-                        Self::button("Commit").on_click(cx.listener(|this, _, _, cx| {
-                            this.execute_commit(cx);
-                        })),
-                    ),
-            )
+            .child(self.git_commit_card(cx))
             .child(
                 div()
                     .p_3()
                     .rounded_md()
                     .bg(rgb(0x1e293b))
+                    .flex()
+                    .flex_wrap()
+                    .gap_3()
+                    .items_center()
+                    .justify_between()
                     .child(i18n::text(format!("Branch: {branch}")))
                     .child(
                         div()
-                            .mt_2()
                             .text_sm()
                             .text_color(rgb(0x94a3b8))
                             .child(i18n::text(entries)),
@@ -418,7 +482,7 @@ impl DepPilotView {
                     .gap_3()
                     .child(
                         div()
-                            .w(px(280.))
+                            .w(px(320.))
                             .flex_none()
                             .p_2()
                             .rounded_md()
@@ -435,6 +499,15 @@ impl DepPilotView {
                                     ))),
                             )
                             .child(unstaged_files)
+                            .when(self.git_unstaged_files.is_empty(), |list| {
+                                list.child(
+                                    div()
+                                        .p_3()
+                                        .text_sm()
+                                        .text_color(rgb(0x64748b))
+                                        .child(i18n::text("변경 파일이 없습니다")),
+                                )
+                            })
                             .child(
                                 div()
                                     .mt_3()
@@ -449,19 +522,42 @@ impl DepPilotView {
                                         self.git_staged_files.len()
                                     ))),
                             )
-                            .child(staged_files),
+                            .child(staged_files)
+                            .when(self.git_staged_files.is_empty(), |list| {
+                                list.child(
+                                    div()
+                                        .p_3()
+                                        .text_sm()
+                                        .text_color(rgb(0x64748b))
+                                        .child(i18n::text("+를 눌러 커밋할 파일을 추가하세요")),
+                                )
+                            })
+                            .child(div().p_2().text_sm().text_color(rgb(0x64748b)).child(
+                                i18n::text("U 새 파일 · M 수정 · A 추가 · D 삭제 · R 이름 변경"),
+                            )),
                     )
                     .child(
                         div()
                             .flex_1()
+                            .min_w_0()
                             .child(
-                                div().mb_2().flex().child(
-                                    div().text_sm().text_color(rgb(0x94a3b8)).child(
-                                        self.selected_git_file
-                                            .clone()
-                                            .unwrap_or_else(|| "파일을 선택하세요".into()),
+                                div()
+                                    .p_3()
+                                    .rounded_md()
+                                    .bg(rgb(0x1e293b))
+                                    .mb_2()
+                                    .flex()
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .overflow_hidden()
+                                            .text_ellipsis()
+                                            .text_sm()
+                                            .text_color(rgb(0x94a3b8))
+                                            .child(self.selected_git_file.clone().unwrap_or_else(
+                                                || i18n::text("파일을 선택하세요"),
+                                            )),
                                     ),
-                                ),
                             )
                             .child(render_diff(&self.git_diff)),
                     ),

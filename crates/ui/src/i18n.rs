@@ -180,6 +180,29 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 }
 
 const TRANSLATIONS: &[(&str, &str)] = &[
+    ("커밋 준비", "Prepare commit"),
+    (
+        "개 파일이 커밋에 포함됩니다",
+        "files included in this commit",
+    ),
+    ("개 변경 파일", "changed files"),
+    (
+        "파일의 +로 커밋에 포함하고, −로 제외하세요. 메시지를 입력한 뒤 커밋합니다.",
+        "Use + to stage and − to unstage files. Enter a message, then commit.",
+    ),
+    (
+        "변경사항을 확인하고 커밋할 파일을 선택하세요",
+        "Review changes and choose which files to commit",
+    ),
+    ("변경 파일이 없습니다", "No unstaged changes"),
+    (
+        "+를 눌러 커밋할 파일을 추가하세요",
+        "Use + to stage files for your commit",
+    ),
+    (
+        "U 새 파일 · M 수정 · A 추가 · D 삭제 · R 이름 변경",
+        "U Untracked · M Modified · A Added · D Deleted · R Renamed",
+    ),
     (
         "Git 작업은 선택 프로젝트가 속한 저장소 전체에 적용됩니다. 위 목록에서 작업 대상을 변경할 수 있습니다.",
         "Git operations apply to the entire repository containing this project. Switch targets using the list above.",
