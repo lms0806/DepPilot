@@ -180,6 +180,15 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 }
 
 const TRANSLATIONS: &[(&str, &str)] = &[
+    ("시작 시 보안 검사", "Check updates and security on startup"),
+    (
+        "앱 시작 시 선택한 프로젝트를 스캔한 뒤 최신 버전과 OSV 검사를 실행합니다.",
+        "Check latest versions and OSV after scanning the selected projects when the app starts.",
+    ),
+    (
+        "꺼두면 시작 시 프로젝트 스캔만 실행합니다. 주기적 자동 검사와는 별도 설정입니다.",
+        "When disabled, startup only scans projects. This setting is independent of scheduled checks.",
+    ),
     (
         "최신 버전 조회 완료 · 보안 검사 진행 중...",
         "Latest versions loaded · security checks in progress...",

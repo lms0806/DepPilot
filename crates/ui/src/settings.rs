@@ -1,6 +1,19 @@
 use super::*;
 
 impl DepPilotView {
+    fn startup_check_card(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let enabled = self.config.settings.check_on_startup;
+        settings_card("시작 시 보안 검사", "앱 시작 시 선택한 프로젝트를 스캔한 뒤 최신 버전과 OSV 검사를 실행합니다.")
+            .child(div().flex().items_center().justify_between().gap_3()
+                .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("꺼두면 시작 시 프로젝트 스캔만 실행합니다. 주기적 자동 검사와는 별도 설정입니다.")))
+                .child(Self::button(if enabled { "켜짐" } else { "꺼짐" })
+                    .bg(rgb(if enabled { 0x2563eb } else { 0x334155 }))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.config.settings.check_on_startup = !this.config.settings.check_on_startup;
+                        this.save();
+                        cx.notify();
+                    }))))
+    }
     pub(super) fn settings(&self, cx: &mut Context<Self>) -> gpui::Div {
         let enabled = self.config.settings.auto_scan;
         let same_file_system = self.config.settings.same_file_system;
@@ -128,6 +141,7 @@ impl DepPilotView {
                     ))),
             )
             .child(settings_card("Language / 언어", "English / 한국어").child(language_options))
+            .child(self.startup_check_card(cx))
             .child(automatic)
             .child(discovery)
     }

@@ -162,7 +162,7 @@ impl DepPilotView {
             collapsed_validation_projects: HashSet::new(),
         };
         if !view.selected_projects.is_empty() {
-            view.scan_selected(cx);
+            view.start_dependency_scan(view.config.settings.check_on_startup, cx);
         }
         view.restart_auto_check(cx);
         view.load_project_roots(cx);

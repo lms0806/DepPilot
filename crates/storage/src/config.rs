@@ -18,6 +18,8 @@ pub struct RegisteredProject {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default = "default_check_on_startup")]
+    pub check_on_startup: bool,
     #[serde(default)]
     pub language: Language,
     #[serde(default)]
@@ -34,9 +36,13 @@ pub struct Settings {
 fn default_scan_interval_seconds() -> u64 {
     600
 }
+fn default_check_on_startup() -> bool {
+    false
+}
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            check_on_startup: false,
             language: Language::English,
             same_file_system: false,
             auto_scan: true,

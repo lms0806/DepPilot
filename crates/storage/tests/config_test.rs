@@ -222,3 +222,20 @@ fn language_defaults_to_english_and_persists_korean() {
         Language::Korean
     );
 }
+#[test]
+fn startup_check_defaults_enabled_and_persists_disabled() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    fs::write(&path, "{}").unwrap();
+    let mut config = AppConfig::load(&path).unwrap();
+    assert!(
+        config.settings.check_on_startup,
+        "Startup checks should be enabled by default"
+    );
+    config.settings.check_on_startup = false;
+    config.save(&path).unwrap();
+    assert!(
+        !AppConfig::load(&path).unwrap().settings.check_on_startup,
+        "Disabled startup checks should persist"
+    );
+}
