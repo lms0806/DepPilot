@@ -33,6 +33,11 @@ fn refreshed_selection(
 impl DepPilotView {
     fn git_project_selector(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_wrap().gap_2();
+        let mut roots = HashSet::new();
+        let active_root = self
+            .selected_project
+            .and_then(|index| self.config.projects.get(index))
+            .map(project_root_name);
         for (index, project) in self
             .config
             .projects
@@ -40,15 +45,11 @@ impl DepPilotView {
             .enumerate()
             .filter(|(_, project)| self.scanned_project_ids.contains(&project.id))
         {
-            let selected = self.selected_project == Some(index);
-            let name = project
-                .detected_from
-                .as_ref()
-                .filter(|root| *root != &project.name)
-                .map_or_else(
-                    || project.name.clone(),
-                    |root| format!("{root}/{}", project.name),
-                );
+            let name = project_root_name(project);
+            if !roots.insert(name) {
+                continue;
+            }
+            let selected = active_root == Some(name);
             list = list.child(
                 div()
                     .id(("git-project-select", index))
@@ -98,10 +99,7 @@ impl DepPilotView {
             .selected_project
             .and_then(|index| self.config.projects.get(index));
         let name = project
-            .map(|project| match &project.detected_from {
-                Some(root) if root != &project.name => format!("{root}/{}", project.name),
-                _ => project.name.clone(),
-            })
+            .map(|project| project_root_name(project).to_owned())
             .unwrap_or_else(|| i18n::text("선택된 프로젝트가 없습니다"));
         div().p_3().rounded_md().bg(rgb(0x1e293b)).border_l_4().border_color(rgb(0x60a5fa))
             .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("현재 작업 프로젝트")))
