@@ -210,6 +210,36 @@ impl DepPilotView {
         })
         .detach();
     }
+    fn track_task_progress(&self, receiver: Receiver<String>, cx: &mut Context<Self>) {
+        cx.spawn(async move |view, cx| {
+            loop {
+                let mut latest = None;
+                loop {
+                    match receiver.try_recv() {
+                        Ok(label) => latest = Some(label),
+                        Err(TryRecvError::Empty) => break,
+                        Err(TryRecvError::Disconnected) => return,
+                    }
+                }
+                if let Some(label) = latest
+                    && view
+                        .update(cx, |this, cx| {
+                            if this.busy {
+                                this.status = label;
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(100))
+                    .await;
+            }
+        })
+        .detach();
+    }
     fn save(&mut self) {
         self.status = match self.config.save(&self.config_path) {
             Ok(()) => "설정을 저장했습니다".into(),

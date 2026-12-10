@@ -302,3 +302,25 @@ fn shared_failures_are_reported_for_each_project_and_retried_on_next_scan() {
         }
     }
 }
+
+#[test]
+fn progress_counts_all_rows_including_failed_requests() {
+    let backend = FakeSecurity::default();
+    let messages = Mutex::new(Vec::new());
+    let result = SecurityScanService::scan_with_progress(
+        vec![row("ok"), row("registry-bad")],
+        Vec::new(),
+        &backend,
+        |label| messages.lock().expect("progress lock").push(label),
+    );
+    assert_eq!(result.dependencies.len(), 2);
+    assert!(!result.failures.is_empty());
+    assert_eq!(
+        *messages.lock().expect("progress lock"),
+        vec![
+            "버전·OSV 검사 진행 중: 0/2",
+            "버전·OSV 검사 진행 중: 1/2",
+            "버전·OSV 검사 진행 중: 2/2",
+        ]
+    );
+}

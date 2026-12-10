@@ -1,4 +1,5 @@
 use super::*;
+use deppilot_services::security::LiveSecurityBackend;
 
 impl DepPilotView {
     pub(super) fn check_network(&mut self, cx: &mut Context<Self>) {
@@ -18,9 +19,18 @@ impl DepPilotView {
             .iter()
             .filter_map(|index| self.config.projects.get(*index).cloned())
             .collect::<Vec<_>>();
-        let task = cx
-            .background_executor()
-            .spawn(async move { SecurityScanService::scan(rows, audit_projects) });
+        let (progress_tx, progress_rx) = mpsc::channel();
+        self.track_task_progress(progress_rx, cx);
+        let task = cx.background_executor().spawn(async move {
+            SecurityScanService::scan_with_progress(
+                rows,
+                audit_projects,
+                &LiveSecurityBackend,
+                |label| {
+                    let _ = progress_tx.send(label);
+                },
+            )
+        });
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
@@ -117,14 +127,19 @@ impl DepPilotView {
             let mut succeeded = Vec::new();
             let mut errors = Vec::new();
             let mut validation_results = Vec::new();
-            for plan in plans {
+            let total = plans.len();
+            for (position, plan) in plans.into_iter().enumerate() {
                 if cancel.load(Ordering::Relaxed) {
                     break;
                 }
                 let project = plan.project.clone();
                 let name = project.name.clone();
                 let _ = view.update(cx, |this, cx| {
-                    this.status = format!("업데이트 중: {name}");
+                    this.status = format!(
+                        "업데이트 진행 중: {}/{} · {name}",
+                        position.saturating_add(1),
+                        total
+                    );
                     cx.notify();
                 });
                 let command_cancel = Arc::clone(&cancel);

@@ -66,7 +66,13 @@ impl DepPilotView {
             return;
         };
         self.busy = true;
-        self.status = "Git 작업 진행 중...".into();
+        self.status = match &operation {
+            GitOperation::Refresh => format!("Git 새로고침 중: {}", project.name),
+            GitOperation::Diff(path, _) => format!("Git diff 조회 중: {path}"),
+            GitOperation::Stage(path, true) => format!("Git unstage 중: {path}"),
+            GitOperation::Stage(path, false) => format!("Git stage 중: {path}"),
+            GitOperation::Commit(_) => format!("Git 커밋 중: {}", project.name),
+        };
         let previous = self.selected_git_file.clone();
         let previous_staged = self.git_diff_staged;
         let original_message = self.commit_input.read(cx).text().to_owned();

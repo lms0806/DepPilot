@@ -74,6 +74,15 @@ fn english_status(value: &str) -> String {
 }
 
 const STATUS_TEMPLATES: &[(&str, &str)] = &[
+    ("버전·OSV 검사 진행 중: {}", "Version & OSV scan: {}"),
+    ("npm audit 실행 중: {}", "Running npm audit: {}"),
+    ("cargo audit 실행 중: {}", "Running cargo audit: {}"),
+    ("업데이트 진행 중: {}", "Updating projects: {}"),
+    ("Git 새로고침 중: {}", "Refreshing Git: {}"),
+    ("Git diff 조회 중: {}", "Loading Git diff: {}"),
+    ("Git unstage 중: {}", "Unstaging: {}"),
+    ("Git stage 중: {}", "Staging: {}"),
+    ("Git 커밋 중: {}", "Committing: {}"),
     (
         "의존성 Scan 시작: 프로젝트 {}개",
         "Starting dependency scan: {} projects",

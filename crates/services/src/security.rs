@@ -94,6 +94,17 @@ impl SecurityScanService {
         audit_projects: Vec<RegisteredProject>,
         backend: &impl SecurityBackend,
     ) -> SecurityScanResult {
+        Self::scan_with_progress(rows, audit_projects, backend, |_| {})
+    }
+    pub fn scan_with_progress(
+        rows: Vec<DependencyRow>,
+        audit_projects: Vec<RegisteredProject>,
+        backend: &impl SecurityBackend,
+        progress: impl Fn(String) + Sync,
+    ) -> SecurityScanResult {
+        let total = rows.len();
+        let completed = Mutex::new(0_usize);
+        progress(format!("버전·OSV 검사 진행 중: 0/{total}"));
         let latest_requests = ScanRequests::new();
         let osv_requests = ScanRequests::new();
         let worker_count = rows.len().min(8);
@@ -107,6 +118,8 @@ impl SecurityScanService {
                 let results = Arc::clone(&results);
                 let latest_requests = &latest_requests;
                 let osv_requests = &osv_requests;
+                let progress = &progress;
+                let completed = &completed;
                 scope.spawn(move || {
                     loop {
                         let next = queue
@@ -152,6 +165,9 @@ impl SecurityScanService {
                             .lock()
                             .unwrap_or_else(PoisonError::into_inner)
                             .push((index, row, vulnerabilities, failures));
+                        let mut count = completed.lock().unwrap_or_else(PoisonError::into_inner);
+                        *count = count.saturating_add(1);
+                        progress(format!("버전·OSV 검사 진행 중: {count}/{total}"));
                     }
                 });
             }
@@ -187,6 +203,7 @@ impl SecurityScanService {
                 .map(|manager| manager.as_str())
                 .filter(|manager| matches!(*manager, "npm" | "pnpm"));
             if let Some(manager) = npm_manager {
+                progress(format!("npm audit 실행 중: {}", project.name));
                 match backend.npm_audit(&project.path, manager) {
                     Ok(audit_findings) => {
                         found.extend(audit_findings.into_iter().map(|finding| SecurityFinding {
@@ -209,6 +226,7 @@ impl SecurityScanService {
                 }
             }
             if project.path.join("Cargo.lock").exists() {
+                progress(format!("cargo audit 실행 중: {}", project.name));
                 match backend.cargo_audit(&project.path) {
                     Ok(audit_findings) => {
                         found.extend(audit_findings.into_iter().map(|finding| SecurityFinding {
