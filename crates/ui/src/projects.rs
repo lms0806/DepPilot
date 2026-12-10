@@ -172,7 +172,11 @@ impl DepPilotView {
         }
         self.save_project_selection();
     }
-    pub(super) fn scan_selected(&mut self) {
+    pub(super) fn scan_selected(&mut self, cx: &mut Context<Self>) {
+        self.start_dependency_scan(false, cx);
+    }
+
+    pub(super) fn start_dependency_scan(&mut self, check_network: bool, cx: &mut Context<Self>) {
         if self.block_project_changes() {
             return;
         }
@@ -182,13 +186,64 @@ impl DepPilotView {
         }
         let mut indices = self.selected_projects.iter().copied().collect::<Vec<_>>();
         indices.sort_unstable();
-        let mut rows = Vec::new();
-        let mut errors = Vec::new();
-        for index in indices {
-            let (mut project_rows, mut project_errors) = self.scan_project_dependencies(index);
-            rows.append(&mut project_rows);
-            errors.append(&mut project_errors);
-        }
+        let projects = indices
+            .into_iter()
+            .filter_map(|index| {
+                self.config
+                    .projects
+                    .get(index)
+                    .cloned()
+                    .map(|project| (index, project))
+            })
+            .collect::<Vec<_>>();
+        self.busy = true;
+        self.status = format!("의존성 Scan 시작: 프로젝트 {}개", projects.len());
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let total = projects.len();
+            let mut rows = Vec::new();
+            let mut errors = Vec::new();
+            for (position, (index, project)) in projects.into_iter().enumerate() {
+                if view
+                    .update(cx, |this, cx| {
+                        this.status = format!(
+                            "의존성 Scan 진행 중: {}/{} · {}",
+                            position.saturating_add(1),
+                            total,
+                            project.name
+                        );
+                        cx.notify();
+                    })
+                    .is_err()
+                {
+                    return;
+                }
+                let task = cx
+                    .background_executor()
+                    .spawn(async move { scan::project_dependencies(index, &project) });
+                let (mut project_rows, mut project_errors) = task.await;
+                rows.append(&mut project_rows);
+                errors.append(&mut project_errors);
+            }
+            let _ = view.update(cx, |this, cx| {
+                this.apply_dependency_scan(rows, &errors);
+                this.busy = false;
+                if check_network {
+                    if this.dependencies.is_empty() {
+                        if errors.is_empty() {
+                            this.status = "자동 검사 완료: 확인할 의존성이 없습니다".into();
+                        }
+                    } else {
+                        this.check_network(cx);
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn apply_dependency_scan(&mut self, rows: Vec<DependencyRow>, errors: &[String]) {
         self.dependencies = rows;
         self.collapsed_dependency_projects = self
             .dependencies
@@ -219,7 +274,12 @@ impl DepPilotView {
             )
         };
     }
-    pub(super) fn rescan_updated_project(&mut self, project: &RegisteredProject) {
+    pub(super) fn apply_updated_project_scan(
+        &mut self,
+        project: &RegisteredProject,
+        mut rows: Vec<DependencyRow>,
+        errors: &[String],
+    ) {
         let Some(project_index) = registered_project_index(&self.config.projects, project) else {
             return;
         };
@@ -235,8 +295,8 @@ impl DepPilotView {
                 )
             })
             .collect::<Vec<_>>();
-        let (mut rows, errors) = self.scan_project_dependencies(project_index);
         for row in &mut rows {
+            row.project_index = project_index;
             row.latest = previous_latest
                 .iter()
                 .find(|(crate_name, dependency_name, _)| {
@@ -277,12 +337,6 @@ impl DepPilotView {
         } else {
             format!("업데이트한 프로젝트 재분석 오류 {}건", errors.len())
         };
-    }
-    fn scan_project_dependencies(&self, index: usize) -> (Vec<DependencyRow>, Vec<String>) {
-        let Some(project) = self.config.projects.get(index) else {
-            return (Vec::new(), Vec::new());
-        };
-        scan::project_dependencies(index, project)
     }
     pub(super) fn validate_selected_projects(&mut self, cx: &mut Context<Self>) {
         if self.busy {
@@ -666,7 +720,7 @@ impl DepPilotView {
                     .gap_2()
                     .child(Self::button("선택 프로젝트 Scan").on_click(cx.listener(
                         |this, _, _, cx| {
-                            this.scan_selected();
+                            this.scan_selected(cx);
                             cx.notify();
                         },
                     )))

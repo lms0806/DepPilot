@@ -171,7 +171,7 @@ impl DepPilotView {
             validation_cancel: None,
         };
         if !view.selected_projects.is_empty() {
-            view.scan_selected();
+            view.scan_selected(cx);
         }
         view.restart_auto_check(cx);
         view.load_project_roots(cx);
@@ -279,13 +279,7 @@ impl DepPilotView {
             self.status = "자동 검사 대기: 활성화된 프로젝트가 없습니다".into();
             return;
         }
-        self.scan_selected();
-        if self.dependencies.is_empty() {
-            self.status = "자동 검사 완료: 확인할 의존성이 없습니다".into();
-            return;
-        }
-        self.status = "예약된 최신 버전 + OSV 검사를 시작합니다".into();
-        self.check_network(cx);
+        self.start_dependency_scan(true, cx);
     }
     fn set_auto_check_interval(&mut self, seconds: u64, cx: &mut Context<Self>) {
         self.config.settings.auto_scan = true;

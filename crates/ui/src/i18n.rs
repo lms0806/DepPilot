@@ -75,6 +75,14 @@ fn english_status(value: &str) -> String {
 
 const STATUS_TEMPLATES: &[(&str, &str)] = &[
     (
+        "의존성 Scan 시작: 프로젝트 {}개",
+        "Starting dependency scan: {} projects",
+    ),
+    (
+        "의존성 Scan 진행 중: {}/{} · {}",
+        "Scanning dependencies: {}/{} · {}",
+    ),
+    (
         "확인 완료: 취약점 {}개, 요청 실패 {}건",
         "Check complete: {} vulnerabilities, {} failed requests",
     ),

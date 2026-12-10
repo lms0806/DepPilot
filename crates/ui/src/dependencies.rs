@@ -133,15 +133,18 @@ impl DepPilotView {
                     this.track_validation_progress(name.clone(), progress_rx, cx);
                 });
                 let task = cx.background_executor().spawn(async move {
-                    UpdateExecutor::execute(&plan, &command_cancel, |label| {
-                        let _ = progress_tx.send(label.to_owned());
-                    })
+                    let validation_result =
+                        UpdateExecutor::execute(&plan, &command_cancel, |label| {
+                            let _ = progress_tx.send(label.to_owned());
+                        });
+                    let (rows, errors) = scan::project_dependencies(0, &plan.project);
+                    (validation_result, rows, errors)
                 });
-                let validation_result = task.await;
+                let (validation_result, rows, scan_errors) = task.await;
                 let result = validation_result.error.clone();
                 validation_results.push(validation_result);
                 let _ = view.update(cx, |this, cx| {
-                    this.rescan_updated_project(&project);
+                    this.apply_updated_project_scan(&project, rows, &scan_errors);
                     cx.notify();
                 });
                 match result {
