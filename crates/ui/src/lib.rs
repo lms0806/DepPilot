@@ -412,8 +412,25 @@ impl Render for DepPilotView {
     }
 }
 pub fn open(cx: &mut App) {
+    use gpui::{Bounds, WindowBounds, WindowOptions, size};
+    use std::ops::Mul;
     commit_input::bind_keys(cx);
-    cx.open_window(Default::default(), |_, cx| cx.new(DepPilotView::new))
+    let display = cx.primary_display();
+    let window_bounds = display.as_ref().map(|display| {
+        let screen = display.bounds();
+        // Logical pixels account for display scaling; leave room for OS chrome.
+        let initial_size = size(
+            screen.size.width.mul(0.85).min(px(1280.)),
+            screen.size.height.mul(0.80).min(px(800.)),
+        );
+        WindowBounds::Windowed(Bounds::centered_at(screen.center(), initial_size))
+    });
+    let options = WindowOptions {
+        window_bounds,
+        display_id: display.map(|display| display.id()),
+        ..Default::default()
+    };
+    cx.open_window(options, |_, cx| cx.new(DepPilotView::new))
         .detach_and_log_err(cx);
     cx.activate(true);
 }
