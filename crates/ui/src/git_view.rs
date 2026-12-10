@@ -309,11 +309,9 @@ impl DepPilotView {
                             .flex_shrink_0()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_color(status_color)
-                                    .child(file.status.to_string()),
-                            )
+                            .child(div().text_color(status_color).child(
+                                if file.status == '?' { 'U' } else { file.status }.to_string(),
+                            ))
                             .child(
                                 div()
                                     .id((
