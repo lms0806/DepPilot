@@ -43,19 +43,19 @@ pub(crate) fn scan_files(
         };
         match workspace {
             Ok(workspace_crates) => {
+                let lock_versions =
+                    cargo::CargoLockVersions::read(&project.path.join("Cargo.lock"));
                 for workspace_crate in workspace_crates {
                     let crate_name = workspace_crate.name;
                     let manifest_path = workspace_crate.manifest_path;
                     let cargo_workspace = workspace_crate.is_workspace;
                     let mut dependencies = workspace_crate.dependencies;
-                    if let Err(error) = cargo::apply_lock_versions(
-                        &project.path.join("Cargo.lock"),
-                        &mut dependencies,
-                    ) {
-                        errors.push(format!(
+                    match &lock_versions {
+                        Ok(versions) => versions.apply(&mut dependencies),
+                        Err(error) => errors.push(format!(
                             "{} / {}: Cargo.lock: {error}",
                             project.name, crate_name
-                        ));
+                        )),
                     }
                     parsed.extend(dependencies.into_iter().map(|dependency| {
                         (

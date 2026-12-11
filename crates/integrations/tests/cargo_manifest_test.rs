@@ -1,6 +1,8 @@
 use deppilot_core::DependencyKind;
 use deppilot_core::{Dependency, Ecosystem};
-use deppilot_integrations::cargo::{apply_lock_versions, parse_manifest, parse_workspace};
+use deppilot_integrations::cargo::{
+    CargoLockVersions, apply_lock_versions, parse_manifest, parse_workspace,
+};
 use std::fs;
 
 #[test]
@@ -99,4 +101,36 @@ fn lock_version_must_match_manifest_requirement() {
     apply_lock_versions(&lockfile, &mut dependencies).unwrap();
 
     assert_eq!(dependencies[0].current_version.as_deref(), Some("2.0.21"));
+}
+
+#[test]
+fn lock_snapshot_is_reusable_without_rereading_and_preserves_version_matching() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("Cargo.lock");
+    fs::write(
+        &path,
+        "[[package]]\nname='demo'\nversion='1.9.0'\n\n[[package]]\nname='demo'\nversion='1.10.0'\n\n[[package]]\nname='demo'\nversion='2.0.0'\n\n[[package]]\nname='demo'\nversion='invalid'\n",
+    ).unwrap();
+    let versions = CargoLockVersions::read(&path).unwrap();
+    // A scan uses its original snapshot even if the file changes or disappears.
+    fs::remove_file(&path).unwrap();
+    for (requirement, expected) in [
+        ("1", Some("1.10.0")),
+        ("2", Some("2.0.0")),
+        ("3", None),
+        ("not a requirement", Some("2.0.0")),
+    ] {
+        let mut dependencies = vec![Dependency {
+            name: "demo".into(),
+            ecosystem: Ecosystem::Cargo,
+            requirement: requirement.into(),
+            current_version: Some("stale".into()),
+            kind: DependencyKind::Direct,
+        }];
+        versions.apply(&mut dependencies);
+        assert_eq!(dependencies[0].current_version.as_deref(), expected);
+        dependencies[0].name = "missing".into();
+        versions.apply(&mut dependencies);
+        assert!(dependencies[0].current_version.is_none());
+    }
 }

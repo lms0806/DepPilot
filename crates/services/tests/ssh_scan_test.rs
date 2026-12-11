@@ -3,6 +3,54 @@ use deppilot_storage::config::SshProject;
 use std::{collections::BTreeMap, fs};
 
 #[test]
+fn shared_cargo_lock_resolves_each_member_and_preserves_rows_on_parse_failure() {
+    use deppilot_services::ssh::parse_snapshot;
+    use deppilot_storage::config::RegisteredProject;
+    let project = RegisteredProject {
+        ssh: Some(serde_json::from_str(r#"{"host":"server","path":"/srv/app"}"#).unwrap()),
+        id: "remote".into(),
+        name: "workspace".into(),
+        path: "/srv/app".into(),
+        enabled: true,
+        detected_from: None,
+    };
+    let mut files = BTreeMap::from([
+        ("Cargo.toml".into(), "[workspace]\nmembers=['a','b']\n".into()),
+        ("a/Cargo.toml".into(), "[package]\nname='a'\nversion='0.1.0'\n[dependencies]\ndemo='1'\n".into()),
+        ("b/Cargo.toml".into(), "[package]\nname='b'\nversion='0.1.0'\n[dependencies]\ndemo='2'\n".into()),
+        ("Cargo.lock".into(), "version=4\n[[package]]\nname='demo'\nversion='1.10.0'\n[[package]]\nname='demo'\nversion='2.0.0'\n".into()),
+    ]);
+    let (rows, errors) = parse_snapshot(0, &project, &files).unwrap();
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(rows.len(), 2);
+    for (name, version) in [("a", "1.10.0"), ("b", "2.0.0")] {
+        let row = rows
+            .iter()
+            .find(|row| row.crate_name.as_deref() == Some(name))
+            .unwrap();
+        assert_eq!(row.dependency.current_version.as_deref(), Some(version));
+    }
+    files.insert("Cargo.lock".into(), "[broken".into());
+    let (rows, errors) = parse_snapshot(0, &project, &files).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(
+        rows.iter()
+            .all(|row| row.dependency.current_version.is_none())
+    );
+    assert_eq!(errors.len(), 2);
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("workspace / a: Cargo.lock"))
+    );
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.contains("workspace / b: Cargo.lock"))
+    );
+}
+
+#[test]
 fn scans_remote_cargo_workspace_without_source_files_or_local_cargo_metadata() {
     use deppilot_services::ssh::parse_snapshot;
     use deppilot_storage::config::RegisteredProject;

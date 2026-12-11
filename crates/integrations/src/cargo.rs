@@ -267,6 +267,46 @@ struct LockedPackage {
     name: String,
     version: String,
 }
+
+/// A scan-local lockfile snapshot, reusable across all workspace members.
+pub struct CargoLockVersions {
+    packages: BTreeMap<String, Vec<(Version, String)>>,
+}
+
+impl CargoLockVersions {
+    pub fn read(path: &Path) -> Result<Self, CargoManifestError> {
+        let lock: CargoLock = toml::from_str(&fs::read_to_string(path)?)?;
+        let mut packages: BTreeMap<String, Vec<(Version, String)>> = BTreeMap::new();
+        for package in lock.package {
+            if let Ok(version) = Version::parse(&package.version) {
+                packages
+                    .entry(package.name)
+                    .or_default()
+                    .push((version, package.version));
+            }
+        }
+        Ok(Self { packages })
+    }
+
+    pub fn apply(&self, dependencies: &mut [Dependency]) {
+        for dependency in dependencies {
+            let requirement = VersionReq::parse(&dependency.requirement).ok();
+            dependency.current_version = self
+                .packages
+                .get(&dependency.name)
+                .into_iter()
+                .flatten()
+                .filter(|(version, _)| {
+                    requirement
+                        .as_ref()
+                        .is_none_or(|requirement| requirement.matches(version))
+                })
+                .max_by(|(left, _), (right, _)| left.cmp(right))
+                .map(|(_, version)| version.clone());
+        }
+    }
+}
+
 pub fn apply_lock_versions(
     path: &Path,
     dependencies: &mut [Dependency],
@@ -274,25 +314,6 @@ pub fn apply_lock_versions(
     if !path.exists() {
         return Ok(());
     }
-    let lock: CargoLock = toml::from_str(&fs::read_to_string(path)?)?;
-    for dependency in dependencies {
-        let requirement = VersionReq::parse(&dependency.requirement).ok();
-        dependency.current_version = lock
-            .package
-            .iter()
-            .filter(|package| package.name == dependency.name)
-            .filter_map(|package| {
-                Version::parse(&package.version)
-                    .ok()
-                    .filter(|version| {
-                        requirement
-                            .as_ref()
-                            .is_none_or(|requirement| requirement.matches(version))
-                    })
-                    .map(|version| (version, package.version.as_str()))
-            })
-            .max_by(|(left, _), (right, _)| left.cmp(right))
-            .map(|(_, version)| version.to_owned());
-    }
+    CargoLockVersions::read(path)?.apply(dependencies);
     Ok(())
 }
