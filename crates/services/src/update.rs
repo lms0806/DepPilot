@@ -150,9 +150,9 @@ impl UpdateExecutor {
             cancel,
             |plan| {
                 if let Some(manager) = &plan.manager {
-                    execute_npm_updates(manager, &plan.project.path, &plan.updates)?;
+                    execute_npm_updates(manager, &plan.project.path, &plan.updates, cancel)?;
                 }
-                execute_cargo_updates(&plan.updates)
+                execute_cargo_updates(&plan.updates, cancel)
             },
             || {
                 ValidationRunner::run(
@@ -239,8 +239,11 @@ fn execute_npm_updates(
     manager: &str,
     project_path: &Path,
     updates: &[SelectedUpdate],
+    cancel: &AtomicBool,
 ) -> Result<(), String> {
-    execute_npm_updates_with(manager, project_path, updates, run_update_command)
+    execute_npm_updates_with(manager, project_path, updates, |command, description| {
+        run_update_command(command, description, cancel)
+    })
 }
 
 /// Update npm manifest requirements and invoke an injectable package-manager runner.
@@ -283,8 +286,10 @@ pub fn execute_npm_updates_with(
     run(command, &format!("{manager} install"))
 }
 
-fn execute_cargo_updates(updates: &[SelectedUpdate]) -> Result<(), String> {
-    execute_cargo_updates_with(updates, run_update_command)
+fn execute_cargo_updates(updates: &[SelectedUpdate], cancel: &AtomicBool) -> Result<(), String> {
+    execute_cargo_updates_with(updates, |command, description| {
+        run_update_command(command, description, cancel)
+    })
 }
 
 /// Injectable Cargo runner, shared by workspace and standalone upgrades.
@@ -399,12 +404,22 @@ fn update_workspace_dependency(
         .map_err(|error| format!("{} 저장 실패: {error}", manifest_path.display()))
 }
 
-fn run_update_command(command: Command, description: &str) -> Result<(), String> {
-    let output = ProcessRunner::run(command, &AtomicBool::new(false))
-        .map_err(|error| format!("{description}: {error}"))?;
-    if output.success {
+fn run_update_command(
+    command: Command,
+    description: &str,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    let output =
+        ProcessRunner::run(command, cancel).map_err(|error| format!("{description}: {error}"))?;
+    if output.cancelled {
+        Err(format!("{description}: 업데이트를 중단했습니다"))
+    } else if output.success {
         Ok(())
     } else {
         Err(format!("{description}: {}", output.output.trim()))
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/update_process_test.rs"]
+mod tests;
