@@ -200,11 +200,13 @@ impl DepPilotView {
 impl DepPilotView {
     pub(super) fn dependency_controls(&self, cx: &mut Context<Self>) -> gpui::Div {
         div()
+            .w_full()
             .flex()
             .flex_col()
             .gap_4()
             .child(
                 div()
+                    .w_full()
                     .flex()
                     .justify_between()
                     .items_center()

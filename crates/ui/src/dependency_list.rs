@@ -150,7 +150,12 @@ impl DepPilotView {
             return div().into_any_element();
         };
         if item == &DependencyListRow::Controls {
-            return self.dependency_controls(cx).pb_4().into_any_element();
+            return div()
+                .w_full()
+                .flex()
+                .flex_col()
+                .child(self.dependency_controls(cx).pb_4())
+                .into_any_element();
         }
         let index = item.key().1;
         let Some(row) = self.dependencies.get(index) else {

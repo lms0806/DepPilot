@@ -180,3 +180,72 @@ fn roots_stay_separate_and_reordered_rows_use_original_selection_indices(cx: &mu
         assert_eq!(view.dependency_list_state.logical_scroll_top(), previous);
     });
 }
+
+#[gpui::test]
+fn toolbar_keeps_its_original_layout_when_rendered_as_a_list_item(cx: &mut TestAppContext) {
+    use gpui::{Bounds, Pixels};
+    use std::{cell::RefCell, rc::Rc};
+
+    struct ToolbarProbe {
+        view: Entity<DepPilotView>,
+        standalone: bool,
+        captured: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    }
+    impl Render for ToolbarProbe {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let captured = Rc::clone(&self.captured);
+            if self.standalone {
+                let view = self.view.clone();
+                list(
+                    ListState::new(1, ListAlignment::Top, px(160.)),
+                    move |_, _, cx| {
+                        let captured = Rc::clone(&captured);
+                        view.update(cx, |view, cx| {
+                            view.dependency_controls(cx)
+                                .pb_4()
+                                .on_children_prepainted(move |bounds, _, _| {
+                                    *captured.borrow_mut() = bounds;
+                                })
+                                .into_any_element()
+                        })
+                    },
+                )
+                .size_full()
+                .into_any_element()
+            } else {
+                self.view.update(cx, |view, cx| {
+                    div()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(view.dependency_controls(cx).on_children_prepainted(
+                            move |bounds, _, _| {
+                                *captured.borrow_mut() = bounds;
+                            },
+                        ))
+                        .into_any_element()
+                })
+            }
+        }
+    }
+    let view = cx.new(|cx| fixture(200, cx));
+    for width in [1182., 742.] {
+        let captured = Rc::new(RefCell::new(Vec::new()));
+        let window = cx.open_window(size(px(width), px(900.)), |_, _| ToolbarProbe {
+            view: view.clone(),
+            standalone: false,
+            captured: Rc::clone(&captured),
+        });
+        let probe = window.root(cx).unwrap();
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        draw(&mut visual);
+        let original = *captured.borrow().first().unwrap();
+        probe.update(cx, |probe, _| probe.standalone = true);
+        draw(&mut visual);
+        assert_eq!(
+            *captured.borrow().first().unwrap(),
+            original,
+            "toolbar at width {width}"
+        );
+    }
+}
