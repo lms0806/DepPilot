@@ -10,7 +10,7 @@ pub enum NpmError {
     #[error(transparent)]
     Json(#[from] serde_json::Error),
     #[error(transparent)]
-    Yaml(#[from] serde_yaml::Error),
+    Yaml(#[from] yaml_serde::Error),
     #[error("{0}")]
     Update(String),
 }
@@ -171,7 +171,7 @@ pub fn apply_pnpm_lock_versions(
         return Ok(());
     }
     let contents = fs::read_to_string(path)?;
-    for document in serde_yaml::Deserializer::from_str(&contents) {
+    for document in yaml_serde::Deserializer::from_str(&contents) {
         let lock = PnpmLock::deserialize(document)?;
         let Some(importer) = lock.importers.get(".") else {
             continue;

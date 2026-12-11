@@ -60,14 +60,14 @@ struct YarnEntry {
 
 fn yarn_versions(source: &str, dependencies: &[Dependency]) -> Result<Vec<Option<String>>, String> {
     let entries = if source.lines().any(|line| line.starts_with("__metadata:")) {
-        let mut entries: BTreeMap<String, serde_yaml::Value> =
-            serde_yaml::from_str(source).map_err(|error| error.to_string())?;
+        let mut entries: BTreeMap<String, yaml_serde::Value> =
+            yaml_serde::from_str(source).map_err(|error| error.to_string())?;
         entries.remove("__metadata");
         entries
             .into_iter()
             .map(|(key, value)| {
                 let entry: YarnEntry =
-                    serde_yaml::from_value(value).map_err(|error| error.to_string())?;
+                    yaml_serde::from_value(value).map_err(|error| error.to_string())?;
                 Ok((key, entry.version))
             })
             .collect::<Result<Vec<_>, String>>()?
