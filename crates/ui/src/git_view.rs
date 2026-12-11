@@ -5,6 +5,7 @@ enum GitOperation {
     Refresh,
     Diff(String, bool),
     Stage(String, bool),
+    StageAll,
     Discard(String),
     Commit(String),
     Push,
@@ -34,6 +35,25 @@ fn refreshed_selection(
 }
 
 impl DepPilotView {
+    fn git_stage_all_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let enabled = !self.operation.is_busy() && !self.git_unstaged_files.is_empty();
+        div()
+            .id("git-stage-all")
+            .w(px(24.))
+            .h(px(24.))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_md()
+            .bg(rgb(if enabled { 0x334155 } else { 0x1e293b }))
+            .child("+")
+            .on_click(cx.listener(|this, _, _, cx| {
+                if !this.operation.is_busy() && !this.git_unstaged_files.is_empty() {
+                    this.start_git_operation(GitOperation::StageAll, cx);
+                }
+            }))
+    }
     fn request_git_discard(&mut self, path: String, cx: &mut Context<Self>) {
         if self.operation.is_busy() {
             return;
@@ -248,6 +268,7 @@ impl DepPilotView {
             GitOperation::Diff(path, _) => format!("Git diff 조회 중: {path}"),
             GitOperation::Stage(path, true) => format!("Git unstage 중: {path}"),
             GitOperation::Stage(path, false) => format!("Git stage 중: {path}"),
+            GitOperation::StageAll => format!("Git 전체 stage 중: {}", project.name),
             GitOperation::Discard(path) => format!("Git 되돌리기 중: {path}"),
             GitOperation::Commit(_) => format!("Git 커밋 중: {}", project.name),
             GitOperation::Push => format!("Pushing: {}", project.name),
@@ -263,6 +284,11 @@ impl DepPilotView {
             let outcome = (|| -> Result<_, String> {
                 let message = match operation {
                     GitOperation::Refresh => None,
+                    GitOperation::StageAll => {
+                        git.stage_all()?;
+                        staged_selection = true;
+                        Some("전체 Stage 완료".into())
+                    }
                     GitOperation::Discard(path) => {
                         git.discard_file(&path)?;
                         Some(format!("변경 사항 되돌리기 완료: {path}"))
@@ -571,10 +597,14 @@ impl DepPilotView {
                                     .py_2()
                                     .text_sm()
                                     .text_color(rgb(0x94a3b8))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
                                     .child(i18n::text(format!(
                                         "CHANGES · {}개",
                                         self.git_unstaged_files.len()
-                                    ))),
+                                    )))
+                                    .child(self.git_stage_all_button(cx)),
                             )
                             .child(
                                 div()

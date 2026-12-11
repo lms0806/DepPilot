@@ -125,6 +125,13 @@ impl<'a> ProjectGit<'a> {
         ]))?;
         Ok(())
     }
+    pub fn stage_all(&self) -> Result<(), String> {
+        if self.project.ssh.is_none() {
+            return git::stage_all(&self.project.path).map_err(|e| e.to_string());
+        }
+        self.execute(&remote::args(&["git", "add", "--all", "--", "."]))?;
+        Ok(())
+    }
     pub fn discard_file(&self, path: &str) -> Result<(), String> {
         if self.project.ssh.is_none() {
             return git::discard_file(&self.project.path, path).map_err(|e| e.to_string());

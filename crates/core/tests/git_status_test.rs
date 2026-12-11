@@ -1,5 +1,5 @@
 use deppilot_core::git::{
-    diff_file, parse_changed_files, stage_file, unstage_file, working_changes,
+    diff_file, parse_changed_files, stage_all, stage_file, unstage_file, working_changes,
 };
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
@@ -109,4 +109,51 @@ fn selecting_a_bracketed_filename_does_not_match_other_paths() {
     let (_, staged) = working_changes(root).unwrap();
     assert_eq!(staged.len(), 1);
     assert_eq!(staged.first().unwrap().path, "note1.txt");
+}
+
+#[test]
+fn stage_all_from_nested_project_includes_modifications_deletions_and_new_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init"]);
+    git(root, &["config", "user.name", "DepPilot Test"]);
+    git(root, &["config", "user.email", "deppilot@example.invalid"]);
+    fs::write(root.join("partial.txt"), "original\n").unwrap();
+    fs::write(root.join("deleted.txt"), "original\n").unwrap();
+    fs::write(root.join(".gitignore"), "*.ignored\n").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-m", "initial"]);
+    fs::write(root.join("partial.txt"), "staged\n").unwrap();
+    stage_file(root, "partial.txt").unwrap();
+    fs::write(root.join("partial.txt"), "all changes\n").unwrap();
+    fs::remove_file(root.join("deleted.txt")).unwrap();
+    fs::write(root.join("new[1].txt"), "new\n").unwrap();
+    let nested = root.join("nested");
+    fs::create_dir(&nested).unwrap();
+    fs::write(nested.join("한글.txt"), "new\n").unwrap();
+    fs::write(root.join("hidden.ignored"), "ignored\n").unwrap();
+    stage_all(&nested).unwrap();
+    let (unstaged, staged) = working_changes(root).unwrap();
+    assert!(
+        unstaged.is_empty(),
+        "Every unstaged change should be staged"
+    );
+    assert_eq!(
+        staged
+            .into_iter()
+            .map(|file| file.path)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            "partial.txt".into(),
+            "deleted.txt".into(),
+            "new[1].txt".into(),
+            "nested/한글.txt".into()
+        ])
+    );
+    assert!(
+        diff_file(root, "partial.txt", true)
+            .unwrap()
+            .contains("+all changes"),
+        "Stage all must include the remaining portion of partially staged files"
+    );
 }

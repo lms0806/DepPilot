@@ -106,7 +106,7 @@ Node.js의 audit는 npm·pnpm·Yarn·Bun을 지원합니다. 프로젝트에서 
 
 1. `Projects`에서 작업할 프로젝트를 선택하고 `Git`으로 이동합니다.
 2. 변경 파일을 선택해 diff를 확인합니다. 필요하면 `새로고침`을 누릅니다.
-3. 파일 옆 `+`로 stage하고, staged 파일 옆 `-`로 unstage합니다.
+3. 파일 옆 `+`로 stage하고, staged 파일 옆 `-`로 unstage합니다. `CHANGES` 제목 오른쪽 `+`는 저장소의 변경 파일을 한 번에 stage합니다.
 4. 커밋 메시지를 입력하고 `Commit`을 누릅니다.
 
 커밋에는 stage한 변경만 포함됩니다.

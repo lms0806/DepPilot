@@ -255,6 +255,15 @@ pub fn stage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     command_result(&output)
 }
 
+pub fn stage_all(repo: &Path) -> Result<(), GitError> {
+    let root = repository_root(repo)?;
+    let output = hidden_command("git")
+        .args(["add", "--all", "--", "."])
+        .current_dir(root)
+        .output()?;
+    command_result(&output)
+}
+
 /// Discard only worktree edits; the index (including partially staged content) is preserved.
 pub fn discard_file(repo: &Path, path: &str) -> Result<(), GitError> {
     let relative = validate_relative_path(path)?;
