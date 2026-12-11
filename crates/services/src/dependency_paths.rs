@@ -1,6 +1,90 @@
+use crate::{remote, sftp::Sftp};
 use deppilot_core::{PackageManager, detect_package_manager, process::hidden_command};
+use deppilot_storage::config::SshProject;
 use serde_json::Value;
 use std::path::Path;
+
+pub fn query_remote(
+    source: &SshProject,
+    package: &str,
+    version: &str,
+    cargo: bool,
+) -> Result<String, String> {
+    if package.is_empty() || package.starts_with('-') {
+        return Err("Invalid dependency name".into());
+    }
+    if cargo {
+        if version.trim().is_empty() {
+            return Err("No installed version is available for this finding".into());
+        }
+        let tree = remote::text(
+            source,
+            &source.path,
+            &remote::args(&[
+                "cargo",
+                "tree",
+                "--workspace",
+                "--target",
+                "all",
+                "--locked",
+                "--invert",
+                &format!("{package}@{version}"),
+                "--edges",
+                "normal,build,dev",
+                "--charset",
+                "ascii",
+                "--color",
+                "never",
+            ]),
+        )?;
+        if tree.is_empty() {
+            return Err("No matching dependency path was reported".into());
+        }
+        return Ok(tree);
+    }
+    let mut client = Sftp::connect(source)?;
+    let manager = remote::manager(&mut client, &source.path)?;
+    if manager == "npm" || manager == "pnpm" {
+        let args = if manager == "npm" {
+            remote::args(&["npm", "ls", package, "--all", "--json"])
+        } else {
+            remote::args(&["pnpm", "list", "--depth", "Infinity", "--json"])
+        };
+        let output = remote::output(source, &source.path, &args)?;
+        let value: Value = serde_json::from_slice(&output.stdout)
+            .map_err(|e| format!("{e}: {}", String::from_utf8_lossy(&output.stderr)))?;
+        let paths = extract_paths(&value, package, version);
+        if paths.is_empty() {
+            return Err("No matching installed dependency path was found".into());
+        }
+        return Ok(paths.join("\n"));
+    }
+    if manager == "yarn"
+        && remote::text(source, &source.path, &remote::args(&["yarn", "--version"]))?
+            .starts_with("1.")
+    {
+        let text = remote::text(
+            source,
+            &source.path,
+            &remote::args(&["yarn", "why", package, "--json"]),
+        )?;
+        return classic_yarn_paths(&text, package, version);
+    }
+    let mut paths = Vec::new();
+    for version in version.split(',').map(str::trim) {
+        let selector = if version.is_empty() {
+            package.into()
+        } else {
+            format!("{package}@{version}")
+        };
+        let mut args = vec![manager.clone(), "why".into(), selector];
+        if manager == "yarn" {
+            args.extend(remote::args(&["--recursive", "--peers"]));
+        }
+        paths.push(remote::text(source, &source.path, &args)?);
+    }
+    Ok(paths.join("\n\n"))
+}
 
 pub fn query(root: &Path, package: &str, version: &str, cargo: bool) -> Result<String, String> {
     if cargo && version.trim().is_empty() {

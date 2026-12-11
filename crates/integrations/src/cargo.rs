@@ -196,6 +196,67 @@ pub fn parse_workspace(root: &Path) -> Result<Vec<WorkspaceCrate>, CargoManifest
     Ok(crates)
 }
 
+/// Read a manifest-only SSH snapshot without invoking Cargo on the local machine.
+pub fn parse_snapshot_workspace(root: &Path) -> Result<Vec<WorkspaceCrate>, CargoManifestError> {
+    let mut directories = vec![root.to_owned()];
+    let mut manifests = Vec::new();
+    while let Some(directory) = directories.pop() {
+        for entry in fs::read_dir(directory)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                directories.push(entry.path());
+            } else if entry.file_name() == "Cargo.toml" {
+                manifests.push(entry.path());
+            }
+        }
+    }
+    let mut crates = Vec::new();
+    let mut names = HashSet::new();
+    for path in manifests {
+        let text = fs::read_to_string(&path)?;
+        let document: toml::Value = toml::from_str(&text)?;
+        let manifest: Manifest = toml::from_str(&text)?;
+        let workspace = manifest.workspace.dependencies.clone();
+        if let Some(name) = document
+            .get("package")
+            .and_then(|value| value.get("name"))
+            .and_then(toml::Value::as_str)
+        {
+            names.insert(name.to_owned());
+            crates.push(WorkspaceCrate {
+                name: name.to_owned(),
+                manifest_path: path.clone(),
+                is_workspace: false,
+                dependencies: parse_dependency_sections(manifest, true),
+            });
+        }
+        if !workspace.is_empty() {
+            crates.push(WorkspaceCrate {
+                name: "workspace".into(),
+                manifest_path: path,
+                is_workspace: true,
+                dependencies: workspace
+                    .into_iter()
+                    .filter(|(_, value)| value.get("path").is_none())
+                    .map(|(name, value)| Dependency {
+                        name,
+                        ecosystem: Ecosystem::Cargo,
+                        requirement: requirement(&value),
+                        current_version: None,
+                        kind: DependencyKind::Direct,
+                    })
+                    .collect(),
+            });
+        }
+    }
+    for item in &mut crates {
+        item.dependencies
+            .retain(|dependency| !names.contains(&dependency.name));
+    }
+    crates.sort_by(|left, right| left.manifest_path.cmp(&right.manifest_path));
+    Ok(crates)
+}
+
 #[derive(Deserialize, Default)]
 struct CargoLock {
     #[serde(default)]

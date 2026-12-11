@@ -206,7 +206,7 @@ impl DepPilotView {
                 self.config
                     .projects
                     .get(row.project_index)
-                    .map_or(row.project_name.as_str(), project_root_name),
+                    .map_or((false, row.project_name.as_str()), project_root_key),
                 row.project_index,
             )
         });
@@ -215,7 +215,7 @@ impl DepPilotView {
 
     fn dependency_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_1();
-        let mut previous_root: Option<String> = None;
+        let mut previous_root: Option<(bool, String)> = None;
         let mut previous_project = None;
         let mut previous_crate: Option<(usize, String)> = None;
         for (row_index, row) in self.grouped_dependency_rows() {
@@ -228,8 +228,17 @@ impl DepPilotView {
                     .projects
                     .get(project_index)
                     .map_or(row.project_name.as_str(), project_root_name);
-                if previous_root.as_deref() != Some(root_name) {
-                    previous_root = Some(root_name.to_owned());
+                let root_key = self
+                    .config
+                    .projects
+                    .get(project_index)
+                    .map_or((false, row.project_name.as_str()), project_root_key);
+                if previous_root
+                    .as_ref()
+                    .map(|(ssh, key)| (*ssh, key.as_str()))
+                    != Some(root_key)
+                {
+                    previous_root = Some((root_key.0, root_key.1.to_owned()));
                     list = list.child(
                         div()
                             .mt_4()
@@ -240,7 +249,11 @@ impl DepPilotView {
                             .border_l_4()
                             .border_color(rgb(0x3b82f6))
                             .text_color(rgb(0xe2e8f0))
-                            .child(root_name.to_string()),
+                            .child(if root_key.0 {
+                                format!("SSH · {root_name}")
+                            } else {
+                                root_name.to_owned()
+                            }),
                     );
                 }
                 let collapsed = self.collapsed_dependency_projects.contains(&project_index);

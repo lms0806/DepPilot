@@ -107,6 +107,7 @@ fn failed_install_or_validation_restores_original_policy_and_lockfile() {
         let plan = ProjectUpgradePlan {
             index: 0,
             project: RegisteredProject {
+                ssh: None,
                 id: new_project_id(),
                 name: "demo".into(),
                 path: directory.path().to_owned(),
@@ -165,6 +166,7 @@ fn pinned_install_must_match_lockfile_before_validation_and_commit() {
         let plan = ProjectUpgradePlan {
             index: 0,
             project: RegisteredProject {
+                ssh: None,
                 id: new_project_id(),
                 name: "demo".into(),
                 path: directory.path().to_owned(),

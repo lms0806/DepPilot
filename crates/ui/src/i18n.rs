@@ -180,6 +180,60 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 }
 
 const TRANSLATIONS: &[(&str, &str)] = &[
+    ("SSH 원격 프로젝트", "SSH remote projects"),
+    (
+        "원격 하위 프로젝트를 탐색하는 중...",
+        "Discovering remote subprojects...",
+    ),
+    ("원격 프로젝트 등록 완료", "Remote projects registered"),
+    ("세션 연결", "Connect session"),
+    ("상위 폴더", "Parent folder"),
+    ("이동", "Go"),
+    ("현재 폴더 등록", "Add current folder"),
+    ("연결 해제", "Disconnect"),
+    (
+        "세션에 연결하면 서버의 폴더와 파일이 표시됩니다",
+        "Connect a session to browse the server's folders and files",
+    ),
+    ("SSH 폴더를 불러오는 중...", "Loading SSH folder..."),
+    (
+        "서버 폴더를 선택한 뒤 현재 폴더 등록을 누르세요",
+        "Browse to a folder and select Add current folder",
+    ),
+    (
+        "프로젝트 탭에 원격 폴더를 등록했습니다. 선택 후 Scan을 실행하세요.",
+        "Remote folder added to Projects. Select it and run Scan.",
+    ),
+    ("세션", "Sessions"),
+    ("전체 선택 / 해제", "Select / deselect all"),
+    (
+        "SSH 세션을 등록하고 선택하세요. 로컬 프로젝트와 별도로 관리됩니다.",
+        "Register and select SSH sessions. They are managed separately from local projects.",
+    ),
+    ("세션 이름", "Session name"),
+    ("호스트", "Host"),
+    ("포트 (기본 22)", "Port (default: 22)"),
+    ("사용자 이름", "Username"),
+    ("개인키 파일", "Private key file"),
+    ("파일 선택", "Browse"),
+    (
+        "세션 이름과 사용자 이름을 입력하고, 호스트에는 서버 주소만 입력하세요",
+        "Enter a session name and username, and use only the server address in Host.",
+    ),
+    ("SSH 원격 프로젝트", "SSH remote projects"),
+    ("SSH 프로젝트 등록", "Add SSH project"),
+    (
+        "SSH 키 인증과 known_hosts 등록, 서버의 SFTP 지원이 필요합니다. Python 설치는 필요하지 않습니다. 비밀번호는 저장하지 않습니다.",
+        "Requires SSH key authentication, a known host, and SFTP support on the server. Python is not required. Passwords are not stored.",
+    ),
+    (
+        "이미 등록된 SSH 프로젝트입니다",
+        "This SSH project is already registered",
+    ),
+    (
+        "SSH 프로젝트를 등록했습니다. Scan을 실행하면 서버의 manifest와 lock 파일을 읽습니다.",
+        "SSH project registered. Scan to read remote manifests and lockfiles.",
+    ),
     ("커밋 준비", "Prepare commit"),
     (
         "개 파일이 커밋에 포함됩니다",

@@ -105,7 +105,12 @@ impl DepPilotView {
         for plan in &self.prepared_upgrade_plans {
             for update in &plan.updates {
                 preview = preview.child(format!(
-                    "{} · {} · {} → {}{}",
+                    "{}{} · {} · {} → {}{}",
+                    if plan.project.ssh.is_some() {
+                        "SSH · "
+                    } else {
+                        ""
+                    },
                     plan.project.name,
                     update.name,
                     update.current_version.as_deref().unwrap_or("?"),

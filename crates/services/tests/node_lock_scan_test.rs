@@ -21,6 +21,7 @@ fn scan(lock_name: &str, source: &str) -> (Vec<Option<String>>, Vec<String>) {
         .expect("write stale package lock");
     }
     let project = RegisteredProject {
+        ssh: None,
         id: "id".into(),
         name: "fixture".into(),
         path: dir.path().into(),

@@ -1,6 +1,6 @@
 use crate::{
     models::{DependencyRow, ProjectUpgradePlan, SelectedUpdate},
-    scan,
+    scan, ssh_update,
     validation::ValidationRunner,
 };
 use deppilot_core::{
@@ -56,6 +56,18 @@ impl UpdatePlanner {
     ) -> Result<ProjectUpgradePlan, String> {
         if selected.is_empty() {
             return Err("업데이트할 라이브러리를 먼저 선택하세요".into());
+        }
+        if project.ssh.is_some() {
+            if selected.iter().any(|update| update.manifest_path.is_none()) {
+                return Err("Scan the SSH project again before updating.".into());
+            }
+            return Ok(ProjectUpgradePlan {
+                index,
+                project,
+                manager: None,
+                protected_paths: Vec::new(),
+                updates: selected,
+            });
         }
         let project_path = project.path.clone();
 
@@ -130,6 +142,9 @@ impl UpdateExecutor {
         cancel: &Arc<AtomicBool>,
         progress: impl FnMut(&str),
     ) -> ProjectValidationResult {
+        if plan.project.ssh.is_some() {
+            return ssh_update::execute(plan, cancel, progress);
+        }
         Self::execute_with(
             plan,
             cancel,
@@ -192,7 +207,7 @@ impl UpdateExecutor {
     }
 }
 
-fn verify_pinned_versions(plan: &ProjectUpgradePlan) -> Result<(), String> {
+pub(crate) fn verify_pinned_versions(plan: &ProjectUpgradePlan) -> Result<(), String> {
     if !plan.updates.iter().any(|update| update.pin_version) {
         return Ok(());
     }

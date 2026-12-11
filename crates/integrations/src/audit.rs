@@ -24,7 +24,7 @@ pub enum AuditError {
     InvalidResponse(String),
 }
 
-fn command_result(
+pub fn command_result(
     output: &Output,
     parse: fn(&Value) -> Result<Vec<AuditFinding>, AuditError>,
 ) -> Result<Vec<AuditFinding>, AuditError> {

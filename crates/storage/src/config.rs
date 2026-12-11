@@ -9,12 +9,32 @@ use thiserror::Error;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RegisteredProject {
     #[serde(default)]
+    pub ssh: Option<SshProject>,
+    #[serde(default)]
     pub id: String,
     pub name: String,
     pub path: PathBuf,
     pub enabled: bool,
     #[serde(default)]
     pub detected_from: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SshProject {
+    #[serde(default)]
+    pub root_group: Option<String>,
+    #[serde(default)]
+    pub session_name: String,
+    #[serde(default = "default_ssh_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub username: String,
+    #[serde(default)]
+    pub private_key: Option<PathBuf>,
+    pub host: String,
+    pub path: String,
+}
+fn default_ssh_port() -> u16 {
+    22
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
@@ -63,6 +83,8 @@ pub enum Language {
 }
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AppConfig {
+    #[serde(default)]
+    pub ssh_sessions: Vec<SshProject>,
     #[serde(default)]
     pub selected_project_ids: HashSet<String>,
     #[serde(default)]

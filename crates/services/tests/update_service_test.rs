@@ -16,6 +16,7 @@ use std::{
 
 fn project(path: &Path) -> RegisteredProject {
     RegisteredProject {
+        ssh: None,
         id: new_project_id(),
         name: "demo".into(),
         path: path.to_owned(),

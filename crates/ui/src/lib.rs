@@ -45,6 +45,9 @@ use deppilot_storage::config::Language;
 mod projects;
 mod security;
 mod settings;
+mod ssh_projects;
+use deppilot_services::ssh::RemoteDirectory;
+use deppilot_storage::config::SshProject;
 
 use commit_input::CommitInput;
 use dashboard::*;
@@ -55,6 +58,7 @@ use security::*;
 enum Page {
     Dashboard,
     Projects,
+    Sessions,
     Dependencies,
     Security,
     Git,
@@ -67,12 +71,27 @@ fn project_root_name(project: &RegisteredProject) -> &str {
         .as_deref()
         .unwrap_or(project.name.as_str())
 }
+fn project_root_key(project: &RegisteredProject) -> (bool, &str) {
+    if let Some(source) = &project.ssh {
+        (true, source.root_group.as_deref().unwrap_or(&project.id))
+    } else {
+        (false, project_root_name(project))
+    }
+}
 
 pub struct DepPilotView {
     page: Page,
     config: AppConfig,
     config_path: PathBuf,
     selected_project: Option<usize>,
+    ssh_host_input: Entity<CommitInput>,
+    ssh_name_input: Entity<CommitInput>,
+    ssh_port_input: Entity<CommitInput>,
+    ssh_user_input: Entity<CommitInput>,
+    ssh_key_input: Entity<CommitInput>,
+    ssh_path_input: Entity<CommitInput>,
+    ssh_connected: Option<SshProject>,
+    ssh_browser: Option<RemoteDirectory>,
     selected_projects: HashSet<usize>,
     dependencies: Vec<DependencyRow>,
     scanned_project_ids: HashSet<String>,
@@ -143,6 +162,15 @@ impl DepPilotView {
             config,
             config_path,
             selected_project,
+            ssh_host_input: cx
+                .new(|cx| CommitInput::with_placeholder("server.example.com or 192.168.1.10", cx)),
+            ssh_path_input: cx.new(|cx| CommitInput::with_placeholder("/srv/project", cx)),
+            ssh_connected: None,
+            ssh_browser: None,
+            ssh_name_input: cx.new(|cx| CommitInput::with_placeholder("Production server", cx)),
+            ssh_port_input: cx.new(|cx| CommitInput::with_placeholder("22", cx)),
+            ssh_user_input: cx.new(|cx| CommitInput::with_placeholder("deploy", cx)),
+            ssh_key_input: cx.new(|cx| CommitInput::with_placeholder("Private-key file path", cx)),
             selected_projects,
             dependencies: vec![],
             scanned_project_ids: HashSet::new(),
@@ -192,7 +220,7 @@ impl DepPilotView {
             projects
                 .into_iter()
                 .filter_map(|project| {
-                    if project.detected_from.is_some() {
+                    if project.ssh.is_some() || project.detected_from.is_some() {
                         return None;
                     }
                     let root = git::repository_root(&project.path).ok()?;
@@ -345,6 +373,7 @@ impl Render for DepPilotView {
         let content = match self.page {
             Page::Dashboard => self.dashboard(),
             Page::Projects => self.projects(cx),
+            Page::Sessions => self.sessions(cx),
             Page::Dependencies => self.dependency_page(cx),
             Page::Security => self.security(window.viewport_size().height, cx),
             Page::Git => self.git(cx),
@@ -374,6 +403,7 @@ impl Render for DepPilotView {
                     )
                     .child(self.nav(Page::Dashboard, "개요", cx))
                     .child(self.nav(Page::Projects, "프로젝트", cx))
+                    .child(self.nav(Page::Sessions, "세션", cx))
                     .child(self.nav(Page::Dependencies, "라이브러리", cx))
                     .child(self.nav(Page::Security, "보안", cx))
                     .child(self.nav(Page::Git, "Git", cx))

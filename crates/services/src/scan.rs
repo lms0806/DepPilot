@@ -1,10 +1,22 @@
 use crate::models::DependencyRow;
+use crate::ssh;
 use deppilot_integrations::{cargo, node_lock, npm};
 use deppilot_storage::config::RegisteredProject;
 
 pub fn project_dependencies(
     index: usize,
     project: &RegisteredProject,
+) -> (Vec<DependencyRow>, Vec<String>) {
+    if let Some(source) = &project.ssh {
+        return ssh::dependencies(index, project, source);
+    }
+    scan_files(index, project, false)
+}
+
+pub(crate) fn scan_files(
+    index: usize,
+    project: &RegisteredProject,
+    snapshot: bool,
 ) -> (Vec<DependencyRow>, Vec<String>) {
     let mut parsed = Vec::new();
     let mut errors = Vec::new();
@@ -24,7 +36,12 @@ pub fn project_dependencies(
         }
     }
     if project.path.join("Cargo.toml").exists() && project.path.join("Cargo.lock").exists() {
-        match cargo::parse_workspace(&project.path) {
+        let workspace = if snapshot {
+            cargo::parse_snapshot_workspace(&project.path)
+        } else {
+            cargo::parse_workspace(&project.path)
+        };
+        match workspace {
             Ok(workspace_crates) => {
                 for workspace_crate in workspace_crates {
                     let crate_name = workspace_crate.name;

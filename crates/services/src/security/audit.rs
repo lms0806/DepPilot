@@ -1,5 +1,6 @@
 use super::{SecurityAggregator, SecurityBackend};
 use crate::models::{ScanCheck, ScanStatus};
+use crate::remote_audit;
 use deppilot_core::detect_package_manager;
 use deppilot_storage::config::RegisteredProject;
 
@@ -9,6 +10,36 @@ pub(super) fn check(
     progress: &impl Fn(String),
     aggregator: &mut SecurityAggregator,
 ) {
+    if let Some(source) = &project.ssh {
+        match remote_audit::available(source) {
+            Ok((manager, cargo)) => {
+                if let Some(manager) = manager {
+                    progress(format!("SSH: {manager} audit · {}", project.name));
+                    aggregator.add_audit(
+                        project,
+                        "Remote Node audit",
+                        remote_audit::node(source, &manager),
+                    );
+                }
+                if cargo {
+                    progress(format!("SSH: cargo audit · {}", project.name));
+                    aggregator.add_audit(
+                        project,
+                        "Remote Cargo audit",
+                        remote_audit::cargo(source),
+                    );
+                }
+            }
+            Err(error) => aggregator.record_check(ScanCheck {
+                project_id: project.id.clone(),
+                project_name: project.name.clone(),
+                dependency: None,
+                request: "Remote audit",
+                status: ScanStatus::Failed(error),
+            }),
+        }
+        return;
+    }
     match detect_package_manager(&project.path) {
         Ok(Some(manager)) => {
             let request = match manager.as_str() {

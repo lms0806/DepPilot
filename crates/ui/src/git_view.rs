@@ -1,4 +1,5 @@
 use super::*;
+use deppilot_services::project_git::ProjectGit;
 
 enum GitOperation {
     Refresh,
@@ -85,7 +86,7 @@ impl DepPilotView {
         let active_root = self
             .selected_project
             .and_then(|index| self.config.projects.get(index))
-            .map(project_root_name);
+            .map(project_root_key);
         for (index, project) in self
             .config
             .projects
@@ -94,10 +95,10 @@ impl DepPilotView {
             .filter(|(_, project)| self.scanned_project_ids.contains(&project.id))
         {
             let name = project_root_name(project);
-            if !roots.insert(name) {
+            if !roots.insert(project_root_key(project)) {
                 continue;
             }
-            let selected = active_root == Some(name);
+            let selected = active_root == Some(project_root_key(project));
             list = list.child(
                 div()
                     .id(("git-project-select", index))
@@ -109,7 +110,11 @@ impl DepPilotView {
                     .border_color(rgb(if selected { 0x60a5fa } else { 0x334155 }))
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(0x334155)))
-                    .child(format!("{} {name}", if selected { "●" } else { "○" }))
+                    .child(format!(
+                        "{} {}{name}",
+                        if selected { "●" } else { "○" },
+                        if project.ssh.is_some() { "SSH · " } else { "" }
+                    ))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if this.operation.is_busy() {
                             return;
@@ -203,15 +208,14 @@ impl DepPilotView {
         let previous_staged = self.git_diff_staged;
         let original_message = self.commit_input.read(cx).text().to_owned();
         let task = cx.background_executor().spawn(async move {
+            let git = ProjectGit::new(&project);
             let mut selection = previous;
             let mut staged_selection = previous_staged;
             let mut committed = false;
             let outcome = (|| -> Result<_, String> {
                 let message = match operation {
                     GitOperation::Refresh => None,
-                    GitOperation::Push => {
-                        Some(git::push(&project.path).map_err(|error| error.to_string())?)
-                    }
+                    GitOperation::Push => Some(git.push()?),
                     GitOperation::Diff(path, staged) => {
                         selection = Some(path);
                         staged_selection = staged;
@@ -219,11 +223,10 @@ impl DepPilotView {
                     }
                     GitOperation::Stage(path, staged) => {
                         if staged {
-                            git::unstage_file(&project.path, &path)
+                            git.unstage_file(&path)
                         } else {
-                            git::stage_file(&project.path, &path)
-                        }
-                        .map_err(|error| error.to_string())?;
+                            git.stage_file(&path)
+                        }?;
                         selection = Some(path);
                         staged_selection = !staged;
                         Some(if staged {
@@ -233,22 +236,18 @@ impl DepPilotView {
                         })
                     }
                     GitOperation::Commit(message) => {
-                        let summary = git::commit(&project.path, &message)
-                            .map_err(|error| error.to_string())?;
+                        let summary = git.commit(&message)?;
                         committed = true;
                         Some(format!("Commit 완료: {summary}"))
                     }
                 };
-                let unstaged =
-                    git::changed_files(&project.path, false).map_err(|error| error.to_string())?;
-                let staged =
-                    git::changed_files(&project.path, true).map_err(|error| error.to_string())?;
-                let status = git::status(&project.path).map_err(|error| error.to_string())?;
+                let unstaged = git.changed_files(false)?;
+                let staged = git.changed_files(true)?;
+                let status = git.status()?;
                 (selection, staged_selection) =
                     refreshed_selection(selection, staged_selection, &unstaged, &staged);
                 let diff = match &selection {
-                    Some(path) => git::diff_file(&project.path, path, staged_selection)
-                        .map_err(|error| error.to_string())?,
+                    Some(path) => git.diff_file(path, staged_selection)?,
                     None => String::new(),
                 };
                 Ok((

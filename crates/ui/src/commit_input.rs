@@ -91,6 +91,12 @@ impl CommitInput {
         self.marked = None;
         cx.notify();
     }
+    pub(crate) fn set_text(&mut self, text: String, cx: &mut Context<Self>) {
+        self.clear(cx);
+        self.content = text.into();
+        self.selected = self.content.len()..self.content.len();
+        cx.notify();
+    }
     fn cursor(&self) -> usize {
         if self.reversed {
             self.selected.start

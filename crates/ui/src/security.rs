@@ -20,6 +20,7 @@ impl DepPilotView {
             return;
         };
         let root = project.path.clone();
+        let source = project.ssh.clone();
         let cargo = finding.vulnerability.id.starts_with("RUSTSEC-")
             || self.dependencies.iter().any(|row| {
                 row.project_id == finding.project_id
@@ -28,6 +29,14 @@ impl DepPilotView {
             });
         let task = cx.background_executor().spawn(async move {
             let version = finding.current_version.as_deref().unwrap_or("");
+            if let Some(source) = source {
+                return dependency_paths::query_remote(
+                    &source,
+                    &finding.dependency_name,
+                    version,
+                    cargo,
+                );
+            }
             dependency_paths::query(&root, &finding.dependency_name, version, cargo)
         });
         cx.spawn(async move |view, cx| {

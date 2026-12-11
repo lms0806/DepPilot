@@ -1,4 +1,5 @@
 use super::*;
+use deppilot_services::remote_validation;
 
 impl DepPilotView {
     /// All project mutations must be serialized with background operations.
@@ -100,6 +101,7 @@ impl DepPilotView {
                 .unwrap_or("project")
                 .to_owned();
             self.config.projects.push(RegisteredProject {
+                ssh: None,
                 id: new_project_id(),
                 name,
                 detected_from: (path != root).then(|| detected_from.clone()).flatten(),
@@ -157,20 +159,29 @@ impl DepPilotView {
         if self.block_project_changes() {
             return;
         }
-        let project_count = self.config.projects.len();
+        let indices = self
+            .config
+            .projects
+            .iter()
+            .enumerate()
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let project_count = indices.len();
         if project_count == 0 {
             self.status = "등록된 프로젝트가 없습니다".into();
             return;
         }
-        let all_selected = self.selected_projects.len() == project_count
-            && (0..project_count).all(|index| self.selected_projects.contains(&index));
+        let all_selected = indices
+            .iter()
+            .all(|index| self.selected_projects.contains(index));
         if all_selected {
-            self.selected_projects.clear();
-            self.selected_project = None;
+            self.selected_projects
+                .retain(|index| !indices.contains(index));
+            self.selected_project = self.selected_projects.iter().copied().min();
             self.status = "모든 프로젝트 선택을 해제했습니다".into();
         } else {
-            self.selected_projects = (0..project_count).collect();
-            self.selected_project = Some(0);
+            self.selected_project = indices.first().copied();
+            self.selected_projects.extend(indices);
             self.status = format!("프로젝트 {project_count}개를 모두 선택했습니다");
         }
         self.save_project_selection();
@@ -384,6 +395,11 @@ impl DepPilotView {
                 });
                 let command_cancel = Arc::clone(&cancel);
                 let task = executor.spawn(async move {
+                    if project.ssh.is_some() {
+                        return remote_validation::run(&project, &command_cancel, false, |label| {
+                            let _ = progress_tx.send(label.to_owned());
+                        });
+                    }
                     ValidationRunner::run(
                         &project.name,
                         &project.path,
@@ -475,20 +491,21 @@ impl DepPilotView {
 }
 
 impl DepPilotView {
-    fn project_list(&self, cx: &mut Context<Self>) -> gpui::Div {
+    pub(super) fn project_list(&self, cx: &mut Context<Self>) -> gpui::Div {
         let mut list = div().flex().flex_col().gap_2();
-        let mut previous_root: Option<&str> = None;
+        let mut previous_root = None;
         let mut projects = self.config.projects.iter().enumerate().collect::<Vec<_>>();
-        projects.sort_by_key(|(_, project)| project_root_name(project));
+        projects.sort_by_key(|(_, project)| project_root_key(project));
         for (index, project) in projects {
             let root_name = project_root_name(project);
-            if previous_root != Some(root_name) {
-                previous_root = Some(root_name);
+            let root_key = project_root_key(project);
+            if previous_root != Some(root_key) {
+                previous_root = Some(root_key);
                 let project_count = self
                     .config
                     .projects
                     .iter()
-                    .filter(|candidate| project_root_name(candidate) == root_name)
+                    .filter(|candidate| project_root_key(candidate) == root_key)
                     .count();
                 list = list.child(
                     div()
@@ -643,9 +660,18 @@ impl DepPilotView {
     }
 
     pub(super) fn projects(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let all_selected = !self.config.projects.is_empty()
-            && self.selected_projects.len() == self.config.projects.len()
-            && (0..self.config.projects.len()).all(|index| self.selected_projects.contains(&index));
+        let local_indices = self
+            .config
+            .projects
+            .iter()
+            .enumerate()
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let selected_count = local_indices
+            .iter()
+            .filter(|index| self.selected_projects.contains(index))
+            .count();
+        let all_selected = !local_indices.is_empty() && selected_count == local_indices.len();
         let list = self.project_list(cx);
         let mut validation_results = div().flex().flex_col().gap_3();
         for (project_index, project) in self.validation_results.iter().enumerate() {
@@ -664,7 +690,7 @@ impl DepPilotView {
                     .flex_wrap().gap_3()
                     .child(div().flex().flex_col().gap_1()
                         .child(div().text_2xl().child(i18n::text("프로젝트")))
-                        .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text(format!("등록 {}개 · 선택 {}개", self.config.projects.len(), self.selected_projects.len())))))
+                        .child(div().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text(format!("등록 {}개 · 선택 {}개", local_indices.len(), selected_count)))))
                     .child(
                         div()
                             .flex()
@@ -707,6 +733,7 @@ impl DepPilotView {
                     div().text_sm().text_color(rgb(0xfbbf24)).child(i18n::text("작업 완료 또는 중단 처리 후 프로젝트 등록·삭제·선택·Scan을 변경할 수 있습니다.")),
                 )
             })
+            .when(self.ssh_connected.is_some(), |content| content.child(self.ssh_folder_browser(cx)))
             .child(list)
             .when(!self.scan_warnings.is_empty(), |content| {
                 content.child(

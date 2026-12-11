@@ -104,6 +104,7 @@ impl SecurityBackend for FakeSecurity {
 
 fn project(path: &Path) -> RegisteredProject {
     RegisteredProject {
+        ssh: None,
         id: "project-demo".into(),
         name: "demo".into(),
         path: path.to_owned(),
