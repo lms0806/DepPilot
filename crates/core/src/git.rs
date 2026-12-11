@@ -143,58 +143,68 @@ pub fn diff(repo: &Path, staged: bool) -> Result<String, GitError> {
 }
 
 pub fn changed_files(repo: &Path, staged: bool) -> Result<Vec<ChangedFile>, GitError> {
+    let (unstaged_files, staged_files) = working_changes(repo)?;
+    Ok(if staged { staged_files } else { unstaged_files })
+}
+
+/// Both lists come from the same status response, including every untracked file.
+pub fn working_changes(repo: &Path) -> Result<(Vec<ChangedFile>, Vec<ChangedFile>), GitError> {
     let root = repository_root(repo)?;
     let output = hidden_command("git")
-        .args(["status", "--porcelain=v1", "--untracked-files=all"])
+        .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
         .current_dir(root)
         .output()?;
-    if !output.status.success() {
-        return Err(GitError::Failed(
-            String::from_utf8_lossy(&output.stderr).trim().into(),
-        ));
-    }
+    command_result(&output)?;
+    Ok((
+        parse_changed_files(&output.stdout, false)?,
+        parse_changed_files(&output.stdout, true)?,
+    ))
+}
+
+/// Porcelain -z returns literal UTF-8 paths, with a second NUL field for rename sources.
+pub fn parse_changed_files(bytes: &[u8], staged: bool) -> Result<Vec<ChangedFile>, GitError> {
+    let invalid = || GitError::Failed("Invalid Git porcelain status response".into());
+    let mut entries = bytes.split(|byte| *byte == 0).peekable();
     let mut files = Vec::new();
-    for line in String::from_utf8_lossy(&output.stdout).lines() {
-        if line.len() < 4 {
-            continue;
+    while let Some(entry) = entries.next() {
+        if entry.is_empty() && entries.peek().is_none() {
+            break;
         }
-        let bytes = line.as_bytes();
-        let (Some(index_status), Some(worktree_status), Some(raw_path)) = (
-            bytes.first().copied().map(char::from),
-            bytes.get(1).copied().map(char::from),
-            line.get(3..),
-        ) else {
-            continue;
-        };
+        let index = entry.first().copied().ok_or_else(invalid)?;
+        let worktree = entry.get(1).copied().ok_or_else(invalid)?;
+        if entry.get(2) != Some(&b' ') {
+            return Err(invalid());
+        }
+        let path = String::from_utf8(entry.get(3..).ok_or_else(invalid)?.to_vec())
+            .map_err(|_| GitError::Failed("Git filename is not valid UTF-8".into()))?;
+        if path.is_empty() {
+            return Err(invalid());
+        }
+        if matches!(index, b'R' | b'C') || matches!(worktree, b'R' | b'C') {
+            entries
+                .next()
+                .filter(|source| !source.is_empty())
+                .ok_or_else(invalid)?;
+        }
         let include = if staged {
-            index_status != ' ' && index_status != '?'
+            index != b' ' && index != b'?' && index != b'!'
         } else {
-            worktree_status != ' ' || (index_status == '?' && worktree_status == '?')
+            worktree != b' ' && worktree != b'!'
         };
         if include {
-            let path = raw_path
-                .rsplit_once(" -> ")
-                .map_or(raw_path, |(_, renamed)| renamed)
-                .trim_matches('"')
-                .to_owned();
             files.push(ChangedFile {
                 path,
-                status: if staged {
-                    index_status
-                } else {
-                    worktree_status
-                },
+                status: char::from(if staged { index } else { worktree }),
             });
         }
     }
     Ok(files)
 }
-
 pub fn diff_file(repo: &Path, path: &str, staged: bool) -> Result<String, GitError> {
     let root = repository_root(repo)?;
     let relative = validate_relative_path(path)?;
     let mut command = hidden_command("git");
-    command.args(["diff", "--no-ext-diff", "--no-color"]);
+    command.args(["--literal-pathspecs", "diff", "--no-ext-diff", "--no-color"]);
     if staged {
         command.arg("--cached");
     }
@@ -238,7 +248,7 @@ pub fn stage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     let root = repository_root(repo)?;
     let relative = validate_relative_path(path)?;
     let output = hidden_command("git")
-        .args(["add", "--"])
+        .args(["--literal-pathspecs", "add", "--"])
         .arg(relative)
         .current_dir(root)
         .output()?;
@@ -249,7 +259,7 @@ pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     let root = repository_root(repo)?;
     let relative = validate_relative_path(path)?;
     let restore = hidden_command("git")
-        .args(["restore", "--staged", "--"])
+        .args(["--literal-pathspecs", "restore", "--staged", "--"])
         .arg(relative)
         .current_dir(&root)
         .output()?;
@@ -257,7 +267,7 @@ pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
         return Ok(());
     }
     let reset = hidden_command("git")
-        .args(["reset", "--"])
+        .args(["--literal-pathspecs", "reset", "--"])
         .arg(relative)
         .current_dir(root)
         .output()?;

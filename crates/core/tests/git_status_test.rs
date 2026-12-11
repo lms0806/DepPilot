@@ -1,0 +1,112 @@
+use deppilot_core::git::{
+    diff_file, parse_changed_files, stage_file, unstage_file, working_changes,
+};
+use std::{collections::BTreeSet, fs, path::Path, process::Command};
+
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .expect("Git must start");
+    assert!(
+        output.status.success(),
+        "Git {args:?} failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn lists_all_nested_files_and_preserves_unicode_paths_with_git_quoting_enabled() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init"]);
+    git(root, &["config", "core.quotePath", "true"]);
+    fs::write(root.join("한글 수정 파일.txt"), "first\n").unwrap();
+    fs::write(root.join(".gitignore"), "*.ignored\n").unwrap();
+    git(root, &["add", "--", "한글 수정 파일.txt", ".gitignore"]);
+    fs::write(root.join("한글 수정 파일.txt"), "first\nmodified\n").unwrap();
+    fs::create_dir(root.join("nested")).unwrap();
+    let mut expected = BTreeSet::from(["한글 수정 파일.txt".to_owned()]);
+    for number in 0..137 {
+        let name = format!("nested/새 파일 {number}.txt");
+        fs::write(root.join(&name), "new\n").unwrap();
+        expected.insert(name);
+    }
+    fs::write(root.join("hidden.ignored"), "ignored\n").unwrap();
+    let (unstaged, staged) = working_changes(&root.join("nested")).unwrap();
+    assert_eq!(
+        unstaged
+            .into_iter()
+            .map(|file| file.path)
+            .collect::<BTreeSet<_>>(),
+        expected
+    );
+    assert_eq!(
+        staged
+            .into_iter()
+            .map(|file| file.path)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([".gitignore".into(), "한글 수정 파일.txt".into()])
+    );
+    assert!(
+        diff_file(root, "한글 수정 파일.txt", false)
+            .unwrap()
+            .contains("+modified"),
+        "Literal Unicode paths must remain usable for diff"
+    );
+    assert!(
+        diff_file(root, "nested/새 파일 136.txt", false)
+            .unwrap()
+            .contains("+new"),
+        "Every nested untracked file must be selectable"
+    );
+}
+
+#[test]
+fn nul_status_keeps_literal_arrow_quotes_newlines_and_partial_staging() {
+    let bytes = b"R  new -> name\0old name\0MM a\"b.txt\0?? line\nname\0";
+    let unstaged = parse_changed_files(bytes, false).unwrap();
+    assert_eq!(
+        unstaged.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        vec!["a\"b.txt", "line\nname"]
+    );
+    let staged = parse_changed_files(bytes, true).unwrap();
+    assert_eq!(
+        staged.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(),
+        vec!["new -> name", "a\"b.txt"]
+    );
+    for invalid in [b"R  name\0".as_slice(), b" M \0", b" M path\0\0"] {
+        assert!(
+            parse_changed_files(invalid, false).is_err(),
+            "Malformed status must fail explicitly"
+        );
+    }
+}
+
+#[test]
+fn selecting_a_bracketed_filename_does_not_match_other_paths() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init"]);
+    fs::write(root.join("note[1].txt"), "selected content\n").unwrap();
+    fs::write(root.join("note1.txt"), "other content\n").unwrap();
+    stage_file(root, "note[1].txt").unwrap();
+    let (_, staged) = working_changes(root).unwrap();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged.first().unwrap().path, "note[1].txt");
+    stage_file(root, "note1.txt").unwrap();
+    let diff = diff_file(root, "note[1].txt", true).unwrap();
+    assert!(
+        diff.contains("+selected content"),
+        "Selected file diff must be present"
+    );
+    assert!(
+        !diff.contains("+other content"),
+        "Git pathspec syntax must not select another file"
+    );
+    unstage_file(root, "note[1].txt").unwrap();
+    let (_, staged) = working_changes(root).unwrap();
+    assert_eq!(staged.len(), 1);
+    assert_eq!(staged.first().unwrap().path, "note1.txt");
+}

@@ -48,8 +48,12 @@ impl<'a> ProjectGit<'a> {
         })
     }
     pub fn changed_files(&self, staged: bool) -> Result<Vec<ChangedFile>, String> {
+        let (unstaged_files, staged_files) = self.working_changes()?;
+        Ok(if staged { staged_files } else { unstaged_files })
+    }
+    pub fn working_changes(&self) -> Result<(Vec<ChangedFile>, Vec<ChangedFile>), String> {
         if self.project.ssh.is_none() {
-            return git::changed_files(&self.project.path, staged).map_err(|e| e.to_string());
+            return git::working_changes(&self.project.path).map_err(|e| e.to_string());
         }
         let out = remote::output(
             self.source()?,
@@ -65,7 +69,10 @@ impl<'a> ProjectGit<'a> {
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).into_owned());
         }
-        parse_files(&out.stdout, staged)
+        Ok((
+            parse_files(&out.stdout, false)?,
+            parse_files(&out.stdout, true)?,
+        ))
     }
     pub fn diff_file(&self, path: &str, staged: bool) -> Result<String, String> {
         if self.project.ssh.is_none() {
@@ -234,30 +241,5 @@ pub fn validate_path(path: &str) -> Result<(), String> {
     Ok(())
 }
 pub fn parse_files(bytes: &[u8], staged: bool) -> Result<Vec<ChangedFile>, String> {
-    let mut entries = bytes.split(|b| *b == 0).filter(|e| !e.is_empty());
-    let mut files = Vec::new();
-    while let Some(entry) = entries.next() {
-        let index = entry.first().copied().ok_or("Missing index status")?;
-        let worktree = entry.get(1).copied().ok_or("Missing worktree status")?;
-        if entry.get(2) != Some(&b' ') {
-            return Err("Invalid Git porcelain status separator".into());
-        }
-        let path = String::from_utf8(entry.get(3..).ok_or("Missing changed path")?.to_vec())
-            .map_err(|e| e.to_string())?;
-        if index == b'R' || index == b'C' || worktree == b'R' || worktree == b'C' {
-            entries.next().ok_or("Missing rename source")?;
-        }
-        let include = if staged {
-            index != b' ' && index != b'?'
-        } else {
-            worktree != b' '
-        };
-        if include {
-            files.push(ChangedFile {
-                path,
-                status: char::from(if staged { index } else { worktree }),
-            });
-        }
-    }
-    Ok(files)
+    git::parse_changed_files(bytes, staged).map_err(|error| error.to_string())
 }

@@ -241,13 +241,14 @@ impl DepPilotView {
                         Some(format!("Commit 완료: {summary}"))
                     }
                 };
-                let unstaged = git.changed_files(false)?;
-                let staged = git.changed_files(true)?;
+                let (unstaged, staged) = git.working_changes()?;
                 let status = git.status()?;
                 (selection, staged_selection) =
                     refreshed_selection(selection, staged_selection, &unstaged, &staged);
                 let diff = match &selection {
-                    Some(path) => git.diff_file(path, staged_selection)?,
+                    Some(path) => git
+                        .diff_file(path, staged_selection)
+                        .unwrap_or_else(|error| i18n::text(format!("diff 조회 실패: {error}"))),
                     None => String::new(),
                 };
                 Ok((
@@ -335,6 +336,7 @@ impl DepPilotView {
                         index,
                     ))
                     .flex()
+                    .flex_shrink_0()
                     .justify_between()
                     .items_center()
                     .min_w_0()
@@ -497,7 +499,13 @@ impl DepPilotView {
                                         self.git_unstaged_files.len()
                                     ))),
                             )
-                            .child(unstaged_files)
+                            .child(
+                                div()
+                                    .id("git-unstaged-scroll")
+                                    .max_h(px(320.))
+                                    .overflow_y_scroll()
+                                    .child(unstaged_files),
+                            )
                             .when(self.git_unstaged_files.is_empty(), |list| {
                                 list.child(
                                     div()
@@ -521,7 +529,13 @@ impl DepPilotView {
                                         self.git_staged_files.len()
                                     ))),
                             )
-                            .child(staged_files)
+                            .child(
+                                div()
+                                    .id("git-staged-scroll")
+                                    .max_h(px(320.))
+                                    .overflow_y_scroll()
+                                    .child(staged_files),
+                            )
                             .when(self.git_staged_files.is_empty(), |list| {
                                 list.child(
                                     div()
