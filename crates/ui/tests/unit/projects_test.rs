@@ -1,4 +1,92 @@
 use super::*;
+use gpui::TestAppContext;
+use std::{env, fs};
+
+struct SelectionConfig(PathBuf);
+impl SelectionConfig {
+    fn new() -> Self {
+        Self(env::temp_dir().join(format!("deppilot-selection-{}.json", new_project_id())))
+    }
+}
+impl Drop for SelectionConfig {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_file(self.0.with_extension("json.tmp"));
+    }
+}
+fn selection_fixture(path: &Path, cx: &mut Context<DepPilotView>) -> DepPilotView {
+    let mut config = AppConfig::default();
+    config.settings.auto_scan = false;
+    let mut view = DepPilotView::with_config(config, path.to_owned(), String::new(), cx);
+    let mut first = project("melog-root", "missing-selection-fixture/root");
+    first.name = "melog".into();
+    first.detected_from = Some("melog".into());
+    let mut second = project("melog-backend", "missing-selection-fixture/backend");
+    second.name = "backend".into();
+    second.detected_from = Some("melog".into());
+    view.config.projects = vec![first, second];
+    view.selected_projects = HashSet::from([1]);
+    view.selected_project = Some(1);
+    view.save_project_selection();
+    view
+}
+
+#[gpui::test]
+fn automatic_scan_does_not_reselect_deselected_projects_or_overwrite_saved_selection(
+    cx: &mut TestAppContext,
+) {
+    let path = SelectionConfig::new();
+    let view = cx.new(|cx| selection_fixture(&path.0, cx));
+    view.update(cx, |view, cx| {
+        view.run_auto_check(cx);
+        assert_eq!(view.selected_projects, HashSet::from([1]));
+        assert_eq!(view.selected_project, Some(1));
+        // Any subsequent selection save must not persist the automatic scan targets.
+        view.save_project_selection();
+    });
+    let saved = AppConfig::load(&path.0).unwrap();
+    assert_eq!(
+        saved.selected_project_ids,
+        HashSet::from(["melog-backend".into()])
+    );
+    assert_eq!(saved.active_project_id.as_deref(), Some("melog-backend"));
+    let restored = cx.new(|cx| DepPilotView::with_config(saved, path.0.clone(), String::new(), cx));
+    restored.read_with(cx, |view, _| {
+        assert_eq!(view.selected_projects, HashSet::from([1]));
+        assert_eq!(view.selected_project, Some(1));
+    });
+}
+
+#[gpui::test]
+fn empty_scan_selection_stays_empty_while_git_target_can_be_restored(cx: &mut TestAppContext) {
+    let path = SelectionConfig::new();
+    let view = cx.new(|cx| selection_fixture(&path.0, cx));
+    view.update(cx, |view, cx| {
+        view.selected_projects.clear();
+        view.selected_project = Some(0);
+        view.save_project_selection();
+        view.run_auto_check(cx);
+        assert!(
+            view.selected_projects.is_empty(),
+            "Automatic scan must not change an explicitly empty selection"
+        );
+        assert_eq!(view.selected_project, Some(0));
+        view.save_project_selection();
+    });
+    let saved = AppConfig::load(&path.0).unwrap();
+    assert!(
+        saved.selected_project_ids.is_empty(),
+        "No projects should be selected after reload"
+    );
+    let restored = cx.new(|cx| DepPilotView::with_config(saved, path.0.clone(), String::new(), cx));
+    restored.read_with(cx, |view, _| {
+        assert!(
+            view.selected_projects.is_empty(),
+            "Restoring a Git target must not select it for scans"
+        );
+        assert_eq!(view.selected_project, Some(0));
+    });
+}
 
 #[test]
 fn ssh_sessions_do_not_share_root_identity_with_local_projects_or_other_sessions() {

@@ -186,7 +186,6 @@ impl DepPilotView {
                             return;
                         }
                         this.selected_project = Some(index);
-                        this.selected_projects.insert(index);
                         this.save_project_selection();
                         this.git_status = None;
                         this.git_diff.clear();

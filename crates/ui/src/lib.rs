@@ -166,9 +166,7 @@ impl DepPilotView {
             .iter()
             .enumerate()
             .find_map(|(index, project)| {
-                (config.active_project_id.as_ref() == Some(&project.id)
-                    && selected_projects.contains(&index))
-                .then_some(index)
+                (config.active_project_id.as_ref() == Some(&project.id)).then_some(index)
             })
             .or_else(|| selected_projects.iter().copied().min());
         let mut view = Self {
@@ -352,19 +350,18 @@ impl DepPilotView {
         if self.operation.is_busy() {
             return;
         }
-        self.selected_projects = self
+        let indices = self
             .config
             .projects
             .iter()
             .enumerate()
             .filter_map(|(index, project)| project.enabled.then_some(index))
-            .collect();
-        self.selected_project = self.selected_projects.iter().copied().min();
-        if self.selected_projects.is_empty() {
+            .collect::<Vec<_>>();
+        if indices.is_empty() {
             self.status = "자동 검사 대기: 활성화된 프로젝트가 없습니다".into();
             return;
         }
-        self.start_dependency_scan(true, cx);
+        self.start_dependency_scan_for(indices, true, cx);
     }
     fn set_auto_check_interval(&mut self, seconds: u64, cx: &mut Context<Self>) {
         self.config.settings.auto_scan = true;

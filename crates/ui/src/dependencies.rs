@@ -3,6 +3,19 @@ use std::mem::take;
 
 impl DepPilotView {
     pub(super) fn check_network(&mut self, cx: &mut Context<Self>) {
+        let audit_projects = self
+            .selected_projects
+            .iter()
+            .filter_map(|index| self.config.projects.get(*index).cloned())
+            .collect();
+        self.check_network_for(audit_projects, cx);
+    }
+
+    pub(super) fn check_network_for(
+        &mut self,
+        audit_projects: Vec<RegisteredProject>,
+        cx: &mut Context<Self>,
+    ) {
         if self.operation.is_busy() {
             return;
         }
@@ -20,11 +33,6 @@ impl DepPilotView {
         self.request_failures.clear();
         self.scan_checks.clear();
         let rows = self.dependencies.clone();
-        let audit_projects = self
-            .selected_projects
-            .iter()
-            .filter_map(|index| self.config.projects.get(*index).cloned())
-            .collect::<Vec<_>>();
         let (progress_tx, progress_rx) = mpsc::channel();
         self.track_task_progress(progress_rx, cx);
         let task = cx.background_executor().spawn(async move {

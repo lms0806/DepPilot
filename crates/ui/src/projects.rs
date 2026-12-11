@@ -200,6 +200,18 @@ impl DepPilotView {
         }
         let mut indices = self.selected_projects.iter().copied().collect::<Vec<_>>();
         indices.sort_unstable();
+        self.start_dependency_scan_for(indices, check_network, cx);
+    }
+
+    pub(super) fn start_dependency_scan_for(
+        &mut self,
+        indices: Vec<usize>,
+        check_network: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if self.block_project_changes() {
+            return;
+        }
         let projects = indices
             .into_iter()
             .filter_map(|index| {
@@ -216,6 +228,10 @@ impl DepPilotView {
         self.status = format!("의존성 Scan 시작: 프로젝트 {}개", projects.len());
         cx.notify();
         cx.spawn(async move |view, cx| {
+            let audit_projects = projects
+                .iter()
+                .map(|(_, project)| project.clone())
+                .collect();
             let scanned_ids = projects
                 .iter()
                 .map(|(_, project)| project.id.clone())
@@ -255,7 +271,7 @@ impl DepPilotView {
                             this.status = "자동 검사 완료: 확인할 의존성이 없습니다".into();
                         }
                     } else {
-                        this.check_network(cx);
+                        this.check_network_for(audit_projects, cx);
                     }
                 }
                 cx.notify();
