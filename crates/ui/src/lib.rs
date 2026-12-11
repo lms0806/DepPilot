@@ -18,8 +18,8 @@ use deppilot_services::{
 };
 use deppilot_storage::config::{AppConfig, RegisteredProject, default_config_path, new_project_id};
 use gpui::{
-    App, Context, Entity, IntoElement, PathPromptOptions, Render, SharedString, Window, div,
-    prelude::*, px, rgb,
+    App, Context, Entity, IntoElement, ListAlignment, ListState, PathPromptOptions, Render,
+    SharedString, Window, div, prelude::*, px, rgb,
 };
 use std::{
     collections::HashSet,
@@ -38,6 +38,8 @@ use operation::{OperationController, OperationKind, ValidationProgress};
 mod commit_input;
 mod dashboard;
 mod dependencies;
+mod dependency_list;
+use dependency_list::DependencyListRow;
 mod git_view;
 mod i18n;
 mod update_targets;
@@ -94,6 +96,8 @@ pub struct DepPilotView {
     ssh_browser: Option<RemoteDirectory>,
     selected_projects: HashSet<usize>,
     dependencies: Vec<DependencyRow>,
+    dependency_list_rows: Vec<DependencyListRow>,
+    dependency_list_state: ListState,
     scanned_project_ids: HashSet<String>,
     vulnerabilities: Vec<SecurityFinding>,
     request_failures: Vec<RequestFailure>,
@@ -136,6 +140,15 @@ impl DepPilotView {
             Ok(c) => (c, "준비됨".into()),
             Err(e) => (AppConfig::default(), format!("설정 로드 실패: {e}")),
         };
+        Self::with_config(config, config_path, status, cx)
+    }
+
+    fn with_config(
+        config: AppConfig,
+        config_path: PathBuf,
+        status: String,
+        cx: &mut Context<Self>,
+    ) -> Self {
         i18n::set_korean(config.settings.language == Language::Korean);
         let selected_projects = config
             .projects
@@ -174,6 +187,8 @@ impl DepPilotView {
             ssh_key_input: cx.new(|cx| CommitInput::with_placeholder("Private-key file path", cx)),
             selected_projects,
             dependencies: vec![],
+            dependency_list_rows: Vec::new(),
+            dependency_list_state: ListState::new(0, ListAlignment::Top, px(160.)),
             scanned_project_ids: HashSet::new(),
             vulnerabilities: vec![],
             request_failures: vec![],
@@ -424,7 +439,12 @@ impl Render for DepPilotView {
                             .flex_1()
                             .min_h_0()
                             .p_6()
-                            .overflow_y_scroll()
+                            .when(self.page == Page::Dependencies, |content| {
+                                content.overflow_hidden()
+                            })
+                            .when(self.page != Page::Dependencies, |content| {
+                                content.overflow_y_scroll()
+                            })
                             .child(content),
                     )
                     .child(

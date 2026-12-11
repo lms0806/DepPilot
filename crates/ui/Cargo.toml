@@ -12,6 +12,9 @@ deppilot-storage={path="../storage"}
 gpui.workspace=true
 unicode-segmentation.workspace=true
 
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
 [lints]
 workspace = true
 
