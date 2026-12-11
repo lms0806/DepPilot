@@ -13,6 +13,8 @@ impl DepPilotView {
         if !self.operation.start(OperationKind::SecurityScan) {
             return;
         }
+        // Invalidate the old deadline and count a full interval from this check's start.
+        self.restart_auto_check(cx);
         self.security_checked = false;
         self.status = "최신 버전과 취약점을 확인 중...".into();
         self.request_failures.clear();
