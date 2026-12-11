@@ -1,5 +1,33 @@
+use deppilot_services::dependency_paths::cargo_tree_or_lock;
 use deppilot_services::dependency_paths::extract_paths;
 use serde_json::json;
+
+#[test]
+fn cargo_empty_tree_and_command_failure_fall_back_to_the_lock_graph() {
+    let lock = "[[package]]\nname='app'\nversion='1.0.0'\ndependencies=['paste']\n[[package]]\nname='paste'\nversion='1.0.15'\n";
+    for tree in [Ok(String::new()), Err("cargo is not installed".into())] {
+        let paths = cargo_tree_or_lock(tree, lock, "paste", "1.0.15").unwrap();
+        assert!(
+            paths.contains("paste@1.0.15") && paths.contains("app@1.0.0"),
+            "Empty active trees must still show lockfile dependency paths"
+        );
+    }
+    assert_eq!(
+        cargo_tree_or_lock(Ok("active tree".into()), "invalid lock", "paste", "1.0.15").unwrap(),
+        "active tree"
+    );
+    assert!(
+        cargo_tree_or_lock(
+            Err("cargo failed".into()),
+            "invalid lock",
+            "paste",
+            "1.0.15"
+        )
+        .unwrap_err()
+        .contains("cargo failed"),
+        "If both fail, preserve the original command error"
+    );
+}
 
 #[test]
 fn yarn_classic_filters_version_sections_and_preserves_scoped_packages() {

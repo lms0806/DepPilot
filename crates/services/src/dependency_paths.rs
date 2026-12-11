@@ -1,8 +1,9 @@
-use crate::{remote, sftp::Sftp};
+use crate::{remote, sftp::Sftp, ssh};
 use deppilot_core::{PackageManager, detect_package_manager, process::hidden_command};
+use deppilot_integrations::cargo_paths;
 use deppilot_storage::config::SshProject;
 use serde_json::Value;
-use std::path::Path;
+use std::{fs, path::Path};
 
 pub fn query_remote(
     source: &SshProject,
@@ -36,11 +37,17 @@ pub fn query_remote(
                 "--color",
                 "never",
             ]),
-        )?;
-        if tree.is_empty() {
-            return Err("No matching dependency path was reported".into());
+        );
+        if let Ok(tree) = &tree
+            && !tree.trim().is_empty()
+        {
+            return Ok(tree.clone());
         }
-        return Ok(tree);
+        let mut client = Sftp::connect(source)?;
+        let lock =
+            String::from_utf8(client.read(&ssh::join(&source.path, "Cargo.lock"), 8_388_608)?)
+                .map_err(|e| e.to_string())?;
+        return cargo_tree_or_lock(tree, &lock, package, version);
     }
     let mut client = Sftp::connect(source)?;
     let manager = remote::manager(&mut client, &source.path)?;
@@ -108,19 +115,31 @@ pub fn query(root: &Path, package: &str, version: &str, cargo: bool) -> Result<S
                 "--color",
                 "never",
             ])
-            .output()
-            .map_err(|error| error.to_string())?;
-        if !output.status.success() {
-            return Err(String::from_utf8_lossy(&output.stderr).trim().to_owned());
+            .output();
+        let tree = output
+            .map_err(|error| error.to_string())
+            .and_then(|output| {
+                if output.status.success() {
+                    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+                } else {
+                    Err(String::from_utf8_lossy(&output.stderr).trim().to_owned())
+                }
+            });
+        if let Ok(tree) = &tree
+            && !tree.is_empty()
+        {
+            return Ok(tree.clone());
         }
-        let tree = String::from_utf8_lossy(&output.stdout).trim().to_owned();
-        if tree.is_empty() {
-            return Err(format!(
-                "No dependency path was found for {package}@{version}. {}",
-                String::from_utf8_lossy(&output.stderr).trim()
-            ));
-        }
-        return Ok(tree);
+        let lock = fs::read_to_string(root.join("Cargo.lock")).map_err(|e| {
+            format!(
+                "{}\nCannot read Cargo.lock fallback: {e}",
+                tree.as_ref()
+                    .err()
+                    .map(String::as_str)
+                    .unwrap_or("Cargo did not report an active dependency path")
+            )
+        })?;
+        return cargo_tree_or_lock(tree, &lock, package, version);
     }
     let manager = detect_package_manager(root)
         .map_err(|error| error.to_string())?
@@ -159,6 +178,26 @@ pub fn query(root: &Path, package: &str, version: &str, cargo: bool) -> Result<S
         );
     }
     Ok(paths.join("\n"))
+}
+
+pub fn cargo_tree_or_lock(
+    tree: Result<String, String>,
+    lock: &str,
+    package: &str,
+    version: &str,
+) -> Result<String, String> {
+    if let Ok(tree) = &tree
+        && !tree.trim().is_empty()
+    {
+        return Ok(tree.clone());
+    }
+    cargo_paths::query(lock, package, version).map_err(|error| {
+        format!(
+            "{}\nCargo.lock fallback failed: {error}",
+            tree.err()
+                .unwrap_or_else(|| "Cargo did not report an active dependency path".into())
+        )
+    })
 }
 
 fn query_why(

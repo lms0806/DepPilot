@@ -2,6 +2,7 @@
 
 pub mod audit;
 pub mod cargo;
+pub mod cargo_paths;
 pub mod node_lock;
 pub mod npm;
 pub mod osv;
