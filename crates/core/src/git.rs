@@ -255,6 +255,47 @@ pub fn stage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     command_result(&output)
 }
 
+/// Discard only worktree edits; the index (including partially staged content) is preserved.
+pub fn discard_file(repo: &Path, path: &str) -> Result<(), GitError> {
+    let relative = validate_relative_path(path)?;
+    let root = repository_root(repo)?;
+    let file = changed_files(&root, false)?
+        .into_iter()
+        .find(|file| file.path == path)
+        .ok_or_else(|| {
+            GitError::Failed(
+                "This file no longer has unstaged changes. Refresh and try again.".into(),
+            )
+        })?;
+    if fs::symlink_metadata(root.join(relative)).is_ok_and(|meta| meta.is_dir()) {
+        return Err(GitError::Failed(
+            "Discarding directories or submodules is not supported.".into(),
+        ));
+    }
+    if file.status == '?' {
+        let full = root.join(relative);
+        let parent = full
+            .parent()
+            .ok_or_else(|| GitError::Failed("Invalid file parent".into()))?;
+        if !fs::canonicalize(parent)?.starts_with(fs::canonicalize(&root)?) {
+            return Err(GitError::Failed("File is outside the repository".into()));
+        }
+        // remove_file cannot recurse if the target becomes a directory after the check.
+        fs::remove_file(full)?;
+        return Ok(());
+    }
+    let output = hidden_command("git")
+        .args(discard_arguments(path))
+        .current_dir(root)
+        .output()?;
+    command_result(&output)
+}
+
+pub fn discard_arguments(path: &str) -> Vec<String> {
+    let args = vec!["--literal-pathspecs", "restore", "--worktree", "--", path];
+    args.into_iter().map(str::to_owned).collect()
+}
+
 pub fn unstage_file(repo: &Path, path: &str) -> Result<(), GitError> {
     let root = repository_root(repo)?;
     let relative = validate_relative_path(path)?;

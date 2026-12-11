@@ -82,6 +82,8 @@ const STATUS_TEMPLATES: &[(&str, &str)] = &[
     ("Git diff 조회 중: {}", "Loading Git diff: {}"),
     ("Git unstage 중: {}", "Unstaging: {}"),
     ("Git stage 중: {}", "Staging: {}"),
+    ("Git 되돌리기 중: {}", "Discarding changes: {}"),
+    ("변경 사항 되돌리기 완료: {}", "Changes discarded: {}"),
     ("Git 커밋 중: {}", "Committing: {}"),
     (
         "의존성 Scan 시작: 프로젝트 {}개",
@@ -180,6 +182,20 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 }
 
 const TRANSLATIONS: &[(&str, &str)] = &[
+    (
+        "이 파일의 변경 사항을 되돌릴까요?",
+        "Discard changes to this file?",
+    ),
+    (
+        "새 파일이 삭제됩니다. 이 작업은 취소할 수 없습니다.",
+        "The untracked file will be deleted. This cannot be undone.",
+    ),
+    (
+        "스테이징하지 않은 변경 사항이 삭제됩니다. 스테이징된 내용은 유지됩니다. 이 작업은 취소할 수 없습니다.",
+        "Unstaged changes will be discarded. Staged content will be kept. This cannot be undone.",
+    ),
+    ("되돌리기", "Discard"),
+    ("취소", "Cancel"),
     ("SSH 원격 프로젝트", "SSH remote projects"),
     (
         "원격 하위 프로젝트를 탐색하는 중...",

@@ -5,6 +5,7 @@ enum GitOperation {
     Refresh,
     Diff(String, bool),
     Stage(String, bool),
+    Discard(String),
     Commit(String),
     Push,
 }
@@ -33,6 +34,51 @@ fn refreshed_selection(
 }
 
 impl DepPilotView {
+    fn request_git_discard(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.operation.is_busy() {
+            return;
+        }
+        if let Some(project) = self
+            .selected_project
+            .and_then(|index| self.config.projects.get(index))
+        {
+            self.pending_git_discard = Some((project.id.clone(), path));
+            cx.notify();
+        }
+    }
+
+    fn git_discard_confirmation(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let mut card = div();
+        let Some((project_id, path)) = &self.pending_git_discard else {
+            return card;
+        };
+        let Some(project) = self
+            .selected_project
+            .and_then(|index| self.config.projects.get(index))
+            .filter(|project| &project.id == project_id)
+        else {
+            return card;
+        };
+        let untracked = self
+            .git_unstaged_files
+            .iter()
+            .any(|file| &file.path == path && file.status == '?');
+        card=card.p_3().rounded_md().bg(rgb(0x3b2027)).flex().flex_col().gap_2()
+            .child(i18n::text("이 파일의 변경 사항을 되돌릴까요?"))
+            .child(format!("{} · {}{path}",project.name,if project.ssh.is_some(){"SSH · "}else{""}))
+            .child(i18n::text(if untracked {"새 파일이 삭제됩니다. 이 작업은 취소할 수 없습니다."}else{"스테이징하지 않은 변경 사항이 삭제됩니다. 스테이징된 내용은 유지됩니다. 이 작업은 취소할 수 없습니다."}))
+            .child(div().flex().gap_2()
+                .child(Self::button("되돌리기").bg(rgb(0xb91c1c)).on_click(cx.listener(|this,_,_,cx| {
+                    if this.operation.is_busy(){return;}
+                    if let Some((id,path))=this.pending_git_discard.take()
+                        && this.selected_project.and_then(|index|this.config.projects.get(index)).is_some_and(|project|project.id==id) {
+                        this.start_git_operation(GitOperation::Discard(path),cx);
+                    }
+                    cx.notify();
+                })))
+                .child(Self::button("취소").on_click(cx.listener(|this,_,_,cx|{this.pending_git_discard=None;cx.notify();}))));
+        card
+    }
     fn git_commit_card(&self, cx: &mut Context<Self>) -> gpui::Div {
         let can_commit = !self.operation.is_busy() && !self.git_staged_files.is_empty();
         div()
@@ -196,11 +242,13 @@ impl DepPilotView {
         if !self.operation.start(OperationKind::Git) {
             return;
         }
+        self.pending_git_discard = None;
         self.status = match &operation {
             GitOperation::Refresh => format!("Git 새로고침 중: {}", project.name),
             GitOperation::Diff(path, _) => format!("Git diff 조회 중: {path}"),
             GitOperation::Stage(path, true) => format!("Git unstage 중: {path}"),
             GitOperation::Stage(path, false) => format!("Git stage 중: {path}"),
+            GitOperation::Discard(path) => format!("Git 되돌리기 중: {path}"),
             GitOperation::Commit(_) => format!("Git 커밋 중: {}", project.name),
             GitOperation::Push => format!("Pushing: {}", project.name),
         };
@@ -215,6 +263,10 @@ impl DepPilotView {
             let outcome = (|| -> Result<_, String> {
                 let message = match operation {
                     GitOperation::Refresh => None,
+                    GitOperation::Discard(path) => {
+                        git.discard_file(&path)?;
+                        Some(format!("변경 사항 되돌리기 완료: {path}"))
+                    }
                     GitOperation::Push => Some(git.push()?),
                     GitOperation::Diff(path, staged) => {
                         selection = Some(path);
@@ -317,6 +369,7 @@ impl DepPilotView {
         for (index, file) in files.iter().enumerate() {
             let path = file.path.clone();
             let action_path = path.clone();
+            let discard_path = path.clone();
             let selected = self.git_diff_staged == staged
                 && self.selected_git_file.as_deref() == Some(file.path.as_str());
             let status_color = match file.status {
@@ -365,6 +418,27 @@ impl DepPilotView {
                             .child(div().text_color(status_color).child(
                                 if file.status == '?' { 'U' } else { file.status }.to_string(),
                             ))
+                            .when(!staged, |actions| {
+                                actions.child(
+                                    div()
+                                        .id(("git-discard-action", index))
+                                        .w(px(24.))
+                                        .h(px(24.))
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded_md()
+                                        .bg(rgb(0x334155))
+                                        .text_color(rgb(0xfca5a5))
+                                        .hover(|style| style.bg(rgb(0x7f1d1d)))
+                                        .child("↶")
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.request_git_discard(discard_path.clone(), cx);
+                                        })),
+                                )
+                            })
                             .child(
                                 div()
                                     .id((
@@ -459,6 +533,9 @@ impl DepPilotView {
             .child(self.git_project_selector(cx))
             .child(self.git_project_banner())
             .child(self.git_commit_card(cx))
+            .when(self.pending_git_discard.is_some(), |content| {
+                content.child(self.git_discard_confirmation(cx))
+            })
             .child(
                 div()
                     .p_3()

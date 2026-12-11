@@ -125,6 +125,50 @@ impl<'a> ProjectGit<'a> {
         ]))?;
         Ok(())
     }
+    pub fn discard_file(&self, path: &str) -> Result<(), String> {
+        if self.project.ssh.is_none() {
+            return git::discard_file(&self.project.path, path).map_err(|e| e.to_string());
+        }
+        validate_path(path)?;
+        let file = self
+            .changed_files(false)?
+            .into_iter()
+            .find(|file| file.path == path)
+            .ok_or("This file no longer has unstaged changes. Refresh and try again.")?;
+        let root = self.root()?;
+        let full = ssh::join(&root, path);
+        let mut client = Sftp::connect(self.source()?)?;
+        if file.status == '?' {
+            let parent = remote::parent(&full);
+            let actual = client.realpath(&parent)?;
+            if actual != root && !actual.starts_with(&format!("{}/", root.trim_end_matches('/'))) {
+                return Err("File is outside the remote repository".into());
+            }
+            let name = path.rsplit('/').next().ok_or("Invalid filename")?;
+            let entries = client.list(&parent)?;
+            let entry = entries
+                .iter()
+                .find(|entry| entry.name == name)
+                .ok_or("Remote file no longer exists")?;
+            if entry.directory {
+                return Err("Discarding directories or submodules is not supported.".into());
+            }
+            // SFTP REMOVE only removes a single file/link, never a directory tree.
+            client.remove(&full)?;
+            return Ok(());
+        } else {
+            let directory =
+                remote::output(self.source()?, &root, &remote::args(&["test", "-d", &full]))?;
+            if directory.status.success() {
+                return Err("Discarding directories or submodules is not supported.".into());
+            }
+            if directory.status.code() != Some(1) {
+                return Err("Cannot check the remote file type".into());
+            }
+        }
+        self.execute(&git::discard_arguments(path))?;
+        Ok(())
+    }
     pub fn unstage_file(&self, path: &str) -> Result<(), String> {
         if self.project.ssh.is_none() {
             return git::unstage_file(&self.project.path, path).map_err(|e| e.to_string());
