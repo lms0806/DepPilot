@@ -1,5 +1,6 @@
 use crate::{remote, sftp::Sftp, ssh};
 use deppilot_core::git::{self, ChangedFile, GitStatus};
+use deppilot_core::redaction::redact;
 use deppilot_storage::config::{RegisteredProject, SshProject};
 
 pub struct ProjectGit<'a> {
@@ -217,6 +218,7 @@ impl<'a> ProjectGit<'a> {
             return Err("No staged files".into());
         }
         self.execute(&remote::args(&["git", "commit", "-m", message.trim()]))
+            .map(|output| redact(&output))
     }
     pub fn push(&self) -> Result<String, String> {
         if self.project.ssh.is_none() {
@@ -275,10 +277,10 @@ impl<'a> ProjectGit<'a> {
         if !out.status.success() {
             return Err(String::from_utf8_lossy(&out.stderr).into_owned());
         }
-        Ok(format!(
+        Ok(redact(&format!(
             "Push complete: {branch} → {remote}/{destination}\n{}",
             String::from_utf8_lossy(&out.stderr)
-        ))
+        )))
     }
 }
 pub fn validate_path(path: &str) -> Result<(), String> {

@@ -1,4 +1,5 @@
 use deppilot_core::process::hidden_command;
+use deppilot_core::redaction::redact_tail;
 use std::{
     collections::VecDeque,
     io::{Error as IoError, ErrorKind, Read},
@@ -45,7 +46,11 @@ impl OutputTail {
 }
 
 fn abbreviated_output(stdout: &OutputTail, stderr: &OutputTail) -> String {
-    let combined = format!("{}{}", stdout.text(), stderr.text());
+    let combined = format!(
+        "{}{}",
+        redact_tail(&stdout.text(), stdout.truncated),
+        redact_tail(&stderr.text(), stderr.truncated)
+    );
     let trimmed = combined.trim();
     let character_count = trimmed.chars().count();
     if character_count <= 4_000 && !stdout.truncated && !stderr.truncated {

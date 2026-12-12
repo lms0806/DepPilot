@@ -1,5 +1,6 @@
 use super::SecurityScanResult;
 use crate::models::{DependencyRow, RequestFailure, ScanCheck, ScanStatus, SecurityFinding};
+use deppilot_core::redaction::redact;
 use deppilot_core::{Severity, Vulnerability};
 use deppilot_integrations::audit::AuditFinding;
 use deppilot_storage::config::RegisteredProject;
@@ -69,7 +70,12 @@ impl SecurityAggregator {
         });
     }
 
-    pub(super) fn record_check(&mut self, check: ScanCheck) {
+    pub(super) fn record_check(&mut self, mut check: ScanCheck) {
+        if let ScanStatus::Failed(message) | ScanStatus::Skipped { reason: message } =
+            &mut check.status
+        {
+            *message = redact(message);
+        }
         if let ScanStatus::Failed(message) = &check.status {
             self.failures.push(RequestFailure {
                 project_id: check.project_id.clone(),

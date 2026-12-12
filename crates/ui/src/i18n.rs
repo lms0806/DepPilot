@@ -1,3 +1,4 @@
+use deppilot_core::redaction::redact;
 use std::cmp::Reverse;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -21,6 +22,15 @@ pub(super) fn advisory_summary(value: Option<&str>) -> String {
 }
 
 pub(super) fn status(value: &str) -> String {
+    diagnostic(translated_status(value))
+}
+
+/// Diagnostic output is masked independently of the selected UI language.
+pub(super) fn diagnostic(value: impl AsRef<str>) -> String {
+    redact(value.as_ref())
+}
+
+fn translated_status(value: &str) -> String {
     if KOREAN.load(Ordering::Relaxed) {
         return value.to_owned();
     }

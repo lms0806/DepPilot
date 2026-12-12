@@ -2,6 +2,16 @@ use super::*;
 use serde_json::json;
 use std::process::ExitStatus;
 
+#[test]
+fn audit_error_diagnostics_mask_credentials_without_changing_parsed_reports() {
+    let mut result = output(1, b"invalid-json");
+    result.stderr = b"failed https://user:private@registry.example/?token=private-query".to_vec();
+    let error = command_result(&result, parse_npm).unwrap_err().to_string();
+    assert!(!error.contains("user:private"));
+    assert!(!error.contains("private-query"));
+    assert!(error.contains("registry.example"));
+}
+
 fn output(code: u32, stdout: &[u8]) -> Output {
     #[cfg(windows)]
     let status = {

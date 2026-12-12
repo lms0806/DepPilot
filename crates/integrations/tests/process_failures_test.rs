@@ -40,10 +40,43 @@ fn validation_subprocess_fixture() {
     }
     println!("stdout-marker");
     if mode == "large" {
-        println!("{}", "가".repeat(6_000));
+        for _ in 0..120 {
+            println!("{}", "가".repeat(50));
+        }
+    }
+    if mode == "secrets" {
+        assert!(env::args().any(|arg| arg == "token=fixture-argument-token"));
+        println!("NPM_TOKEN=fixture-private-token");
+        eprintln!(
+            "failed https://alice:fixture-password@registry.example/pkg?token=fixture-query-token"
+        );
     }
     eprintln!("stderr-tail-marker");
     assert!(mode != "fail", "intentional fixture failure");
+}
+
+#[test]
+fn subprocess_diagnostics_are_masked_without_altering_execution_arguments() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode.txt"), "secrets").unwrap();
+    let mut spec = fixture_command();
+    spec.label = "token=fixture-label-token".into();
+    // The child asserts it receives the original argument, not the masked text.
+    spec.args
+        .extend(["--skip".into(), "token=fixture-argument-token".into()]);
+    let result = run_command(dir.path(), &spec, &Arc::new(AtomicBool::new(false))).unwrap();
+    assert!(result.success);
+    for secret in [
+        "fixture-private-token",
+        "fixture-password",
+        "fixture-query-token",
+    ] {
+        assert!(!result.output.contains(secret), "{}", result.output);
+    }
+    assert!(result.output.contains("stdout-marker"));
+    assert!(result.output.contains("registry.example/pkg"));
+    assert!(!result.command.contains("fixture-argument-token"));
+    assert!(!result.label.contains("fixture-label-token"));
 }
 
 #[test]

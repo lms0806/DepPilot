@@ -1076,6 +1076,7 @@ dependencies = [
 name = "deppilot-core"
 version = "0.1.0"
 dependencies = [
+ "regex",
  "semver",
  "serde",
  "serde_json",

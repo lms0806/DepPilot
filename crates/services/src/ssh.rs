@@ -1,4 +1,5 @@
 use crate::{models::DependencyRow, scan, sftp::Sftp};
+use deppilot_core::redaction::redact;
 use deppilot_core::{ProjectScanner, ScanOptions, process::hidden_command};
 use deppilot_storage::config::{RegisteredProject, SshProject};
 use std::process::Command;
@@ -164,10 +165,10 @@ pub(crate) fn run_remote(source: &SshProject, remote: &str) -> Result<Vec<u8>, S
         .output()
         .map_err(|error| format!("Unable to start OpenSSH: {error}"))?;
     if !output.status.success() {
-        return Err(format!(
+        return Err(redact(&format!(
             "SSH command failed: {}",
             String::from_utf8_lossy(&output.stderr).trim()
-        ));
+        )));
     }
     Ok(output.stdout)
 }

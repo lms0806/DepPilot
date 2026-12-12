@@ -325,7 +325,9 @@ impl DepPilotView {
                 let diff = match &selection {
                     Some(path) => git
                         .diff_file(path, staged_selection)
-                        .unwrap_or_else(|error| i18n::text(format!("diff 조회 실패: {error}"))),
+                        .unwrap_or_else(|error| {
+                            i18n::diagnostic(i18n::text(format!("diff 조회 실패: {error}")))
+                        }),
                     None => String::new(),
                 };
                 Ok((

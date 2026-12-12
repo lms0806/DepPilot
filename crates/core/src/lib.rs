@@ -5,6 +5,7 @@ pub mod git;
 pub mod package_manager;
 pub mod process;
 pub mod project;
+pub mod redaction;
 pub mod vulnerability;
 pub use dependency::{
     Dependency, DependencyKind, Ecosystem, UpdateKind, UpdateSummary, classify_update,

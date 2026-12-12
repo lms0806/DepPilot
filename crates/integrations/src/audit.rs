@@ -1,3 +1,4 @@
+use deppilot_core::redaction::redact;
 use deppilot_core::{Severity, Vulnerability, process::hidden_command};
 use serde_json::Value;
 use std::{io::Error as IoError, path::Path, process::Output};
@@ -18,9 +19,9 @@ pub enum AuditError {
     Io(#[from] IoError),
     #[error("audit 결과 파싱 실패: {0}")]
     Json(#[from] serde_json::Error),
-    #[error("audit 명령 실패: {0}")]
+    #[error("audit 명령 실패: {}", redact(.0))]
     Command(String),
-    #[error("audit 응답 형식 오류: {0}")]
+    #[error("audit 응답 형식 오류: {}", redact(.0))]
     InvalidResponse(String),
 }
 

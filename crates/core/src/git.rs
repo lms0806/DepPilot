@@ -8,6 +8,7 @@ use std::{
 use thiserror::Error;
 
 use crate::process::hidden_command;
+use crate::redaction::redact;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct GitStatus {
     pub branch: String,
@@ -25,9 +26,9 @@ impl GitStatus {
 }
 #[derive(Debug, Error)]
 pub enum GitError {
-    #[error("git 실행 실패: {0}")]
+    #[error("git 실행 실패: {}", redact(&.0.to_string()))]
     Io(#[from] IoError),
-    #[error("Git 저장소가 아니거나 명령이 실패했습니다: {0}")]
+    #[error("Git 저장소가 아니거나 명령이 실패했습니다: {}", redact(.0))]
     Failed(String),
 }
 pub fn repository_root(repo: &Path) -> Result<PathBuf, GitError> {
@@ -343,7 +344,7 @@ pub fn commit(repo: &Path, message: &str) -> Result<String, GitError> {
             String::from_utf8_lossy(&output.stderr).trim().into(),
         ));
     }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    Ok(redact(String::from_utf8_lossy(&output.stdout).trim()))
 }
 
 pub fn push(repo: &Path) -> Result<String, GitError> {
@@ -417,10 +418,10 @@ pub fn push(repo: &Path) -> Result<String, GitError> {
         .arg(format!("HEAD:{destination}"))
         .output()?;
     command_result(&output)?;
-    Ok(format!(
+    Ok(redact(&format!(
         "Push complete: {branch} → {remote}/{destination}\n{}",
         String::from_utf8_lossy(&output.stderr).trim()
-    ))
+    )))
 }
 
 fn validate_relative_path(path: &str) -> Result<&Path, GitError> {

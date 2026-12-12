@@ -330,7 +330,7 @@ impl DepPilotView {
                     )
                     .child(div().text_sm().child(self.selectable_description(
                         format!("dependency-paths-{description_key}"),
-                        path_text,
+                        i18n::diagnostic(path_text),
                         cx,
                     ))),
             );
@@ -494,7 +494,7 @@ impl DepPilotView {
                             .mt_1()
                             .text_sm()
                             .text_color(rgb(0xfbbf24))
-                            .child(failure.message.clone()),
+                            .child(i18n::diagnostic(&failure.message)),
                     ),
             );
         }

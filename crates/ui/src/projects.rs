@@ -626,10 +626,15 @@ impl DepPilotView {
                         div()
                             .text_sm()
                             .text_color(rgb(0x94a3b8))
-                            .child(command.command.clone()),
+                            .child(i18n::diagnostic(&command.command)),
                     )
                     .when(!command.output.is_empty(), |content| {
-                        content.child(div().mt_2().text_sm().child(command.output.clone()))
+                        content.child(
+                            div()
+                                .mt_2()
+                                .text_sm()
+                                .child(i18n::diagnostic(&command.output)),
+                        )
                     }),
             );
         }
@@ -639,7 +644,7 @@ impl DepPilotView {
                     .p_3()
                     .rounded_md()
                     .bg(rgb(0x4c1d1d))
-                    .child(error.clone()),
+                    .child(i18n::diagnostic(error)),
             );
         }
         let project_result = div().flex().flex_col().gap_2().child(
@@ -759,9 +764,9 @@ impl DepPilotView {
                         .bg(rgb(0x4c1d1d))
                         .child(i18n::text("일부 폴더를 읽지 못했습니다. 접근 권한과 경로를 확인한 뒤 폴더를 다시 등록하세요."))
                         .children(self.scan_warnings.iter().map(|warning| {
-                            div().mt_2().text_sm().child(i18n::text(format!(
+                            div().mt_2().text_sm().child(i18n::diagnostic(i18n::text(format!(
                                 "{}: {}", warning.path.display(), warning.message
-                            )))
+                            ))))
                         })),
                 )
             })

@@ -10,6 +10,7 @@ rust-version = "1.100.1"
 license = "MIT"
 
 [workspace.dependencies]
+regex = "1.13.2"
 async-trait = "0.1.92"
 directories = "6.0.0"
 gpui = "0.3.0"

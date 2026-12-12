@@ -266,7 +266,7 @@ impl DepPilotView {
                     .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
             ))
             .when(self.operation.awaiting_confirmation(), |content| content.child(self.upgrade_preview()))
-            .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(i18n::text(format!("업데이트 실패 · {error}")))))
+            .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(i18n::diagnostic(i18n::text(format!("업데이트 실패 · {error}"))))))
             .when(self.dependencies.is_empty(), |content| content.child(div().p_6().rounded_lg().bg(rgb(0x1e293b))
                 .child(i18n::text("아직 불러온 라이브러리가 없습니다"))
                 .child(div().mt_2().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("프로젝트 탭에서 항목을 선택한 뒤 ‘선택 프로젝트 Scan’을 실행하세요.")))))

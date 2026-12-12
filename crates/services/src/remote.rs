@@ -1,5 +1,6 @@
 //! Commands run on the SSH host; file operations use SFTP and parsing stays local.
 use crate::{sftp::Sftp, ssh};
+use deppilot_core::redaction::{redact, redact_arguments, redact_tail};
 use deppilot_integrations::validation::ValidationResult;
 use deppilot_storage::config::SshProject;
 use std::{
@@ -32,7 +33,7 @@ pub fn output(source: &SshProject, folder: &str, args: &[String]) -> Result<Outp
 pub fn text(source: &SshProject, folder: &str, args: &[String]) -> Result<String, String> {
     let out = output(source, folder, args)?;
     if !out.status.success() {
-        return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
+        return Err(redact(String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
@@ -94,6 +95,7 @@ pub fn parent(path: &str) -> String {
 
 fn tail(mut reader: impl Read) -> Result<String, String> {
     let mut bytes = VecDeque::new();
+    let mut truncated = false;
     let mut chunk = [0; 4096];
     loop {
         let count = reader.read(&mut chunk).map_err(|e| e.to_string())?;
@@ -103,11 +105,15 @@ fn tail(mut reader: impl Read) -> Result<String, String> {
         for byte in chunk.iter().take(count) {
             if bytes.len() >= 16000 {
                 bytes.pop_front();
+                truncated = true;
             }
             bytes.push_back(*byte);
         }
     }
-    Ok(String::from_utf8_lossy(&bytes.into_iter().collect::<Vec<_>>()).into_owned())
+    Ok(redact_tail(
+        &String::from_utf8_lossy(&bytes.into_iter().collect::<Vec<_>>()),
+        truncated,
+    ))
 }
 
 /// Cancellation is acknowledged only after the remote process group has stopped.
@@ -120,8 +126,8 @@ pub fn run(
 ) -> Result<ValidationResult, String> {
     if cancel.load(Ordering::Relaxed) {
         return Ok(ValidationResult {
-            label: label.into(),
-            command: shell_words(arguments),
+            label: redact(label),
+            command: redact(&shell_words(&redact_arguments(arguments))),
             success: false,
             cancelled: true,
             output: String::new(),
@@ -204,10 +210,14 @@ exit $?
         ));
     }
     Ok(ValidationResult {
-        label: label.into(),
-        command: shell_words(arguments),
+        label: redact(label),
+        command: redact(&shell_words(&redact_arguments(arguments))),
         success: status.success() && !requested,
         cancelled: requested,
         output: format!("{stdout}{stderr}"),
     })
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/remote_output_test.rs"]
+mod tests;

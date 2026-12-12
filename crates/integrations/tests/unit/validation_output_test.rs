@@ -32,3 +32,22 @@ fn small_and_exact_capacity_outputs_are_not_marked_truncated() {
     let stderr = collect_output(Cursor::new(b"stderr\n"));
     assert_eq!(abbreviated_output(&stdout, &stderr), "stdout\nstderr");
 }
+
+#[test]
+fn masks_each_pipe_before_tail_shortening() {
+    let stdout = collect_output(Cursor::new(b"TOKEN=private-token"));
+    let stderr = collect_output(Cursor::new(b"https://user:private-password@host.example\n"));
+    let rendered = abbreviated_output(&stdout, &stderr);
+    assert!(!rendered.contains("private-token"));
+    assert!(!rendered.contains("private-password"));
+    assert!(rendered.contains("host.example"));
+}
+
+#[test]
+fn truncated_first_line_does_not_expose_an_unlabelled_secret_suffix() {
+    let text = format!("TOKEN={}\nnormal error", "private".repeat(4_000));
+    let stdout = collect_output(Cursor::new(text.into_bytes()));
+    let rendered = abbreviated_output(&stdout, &collect_output(Cursor::new(b"")));
+    assert!(!rendered.contains("private"));
+    assert!(rendered.contains("normal error"));
+}

@@ -1,4 +1,5 @@
 use crate::process::ProcessRunner;
+use deppilot_core::redaction::{redact, redact_arguments};
 use deppilot_core::{PackageManagerError, detect_package_manager, process::hidden_command};
 use serde::Deserialize;
 use std::{
@@ -115,8 +116,12 @@ pub fn run_command(
     command.args(&spec.args).current_dir(project_path);
     let result = ProcessRunner::run(command, cancel)?;
     Ok(ValidationResult {
-        label: spec.label.clone(),
-        command: format!("{} {}", spec.program, spec.args.join(" ")),
+        label: redact(&spec.label),
+        command: redact(&format!(
+            "{} {}",
+            spec.program,
+            redact_arguments(&spec.args).join(" ")
+        )),
         success: result.success,
         cancelled: result.cancelled,
         output: if result.cancelled {

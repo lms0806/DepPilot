@@ -114,6 +114,24 @@ fn project(path: &Path) -> RegisteredProject {
 }
 
 #[test]
+fn security_result_failures_and_check_statuses_do_not_store_credentials() {
+    let mut aggregator = SecurityAggregator::default();
+    aggregator.add_audit(
+        &project(Path::new(".")),
+        "npm audit",
+        Err("failed https://user:private-password@registry.example/?token=private-token".into()),
+    );
+    let result = aggregator.finish();
+    assert_eq!(result.failures.len(), 1);
+    assert_eq!(result.checks.len(), 1);
+    let message = &result.failures[0].message;
+    assert!(!message.contains("private-password"));
+    assert!(!message.contains("private-token"));
+    assert!(message.contains("registry.example"));
+    assert!(matches!(&result.checks[0].status, ScanStatus::Failed(value) if value == message));
+}
+
+#[test]
 fn partial_network_failures_keep_successes_row_order_and_deduplicated_sorted_findings() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("pnpm-lock.yaml"), "").unwrap();
