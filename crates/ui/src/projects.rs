@@ -34,7 +34,7 @@ impl DepPilotView {
                         cx.notify();
                         return None;
                     }
-                    if !this.operation.start(OperationKind::FolderDiscovery) {
+                    if !this.start_operation(OperationKind::FolderDiscovery) {
                         return None;
                     }
                     this.status = "폴더 탐색 진행 중...".into();
@@ -222,7 +222,7 @@ impl DepPilotView {
                     .map(|project| (index, project))
             })
             .collect::<Vec<_>>();
-        if !self.operation.start(OperationKind::DependencyScan) {
+        if !self.start_operation(OperationKind::DependencyScan) {
             return;
         }
         self.status = format!("의존성 Scan 시작: 프로젝트 {}개", projects.len());
@@ -391,7 +391,7 @@ impl DepPilotView {
         if self.operation.is_busy() {
             return;
         }
-        if !self.operation.start(OperationKind::Validation) {
+        if !self.start_operation(OperationKind::Validation) {
             return;
         }
         self.status = format!("선택한 프로젝트 {}개의 검증을 실행 중...", projects.len());

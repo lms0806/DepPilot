@@ -299,6 +299,14 @@ impl DepPilotView {
             Err(e) => format!("설정 저장 실패: {e}"),
         };
     }
+    fn start_operation(&mut self, kind: OperationKind) -> bool {
+        if !self.operation.start(kind) {
+            return false;
+        }
+        // Error banners belong to the completed update, not subsequent work.
+        self.upgrade_errors.clear();
+        true
+    }
     fn save_project_selection(&mut self) {
         self.git_status = None;
         self.git_diff.clear();

@@ -25,7 +25,7 @@ impl DepPilotView {
         let projects = self.config.projects.clone();
         self.prepared_upgrade_plans.clear();
         self.prepared_exact_version.clone_from(&exact);
-        if !self.operation.start(OperationKind::UpdatePlanning) {
+        if !self.start_operation(OperationKind::UpdatePlanning) {
             return;
         }
         self.status = i18n::text("업데이트 목표 버전 확인 중...");

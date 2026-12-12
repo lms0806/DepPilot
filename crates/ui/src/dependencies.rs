@@ -23,7 +23,7 @@ impl DepPilotView {
             self.status = "먼저 의존성을 스캔하세요".into();
             return;
         }
-        if !self.operation.start(OperationKind::SecurityScan) {
+        if !self.start_operation(OperationKind::SecurityScan) {
             return;
         }
         // Invalidate the old deadline and count a full interval from this check's start.
@@ -126,10 +126,9 @@ impl DepPilotView {
             self.operation.dismiss_confirmation();
             return;
         }
-        if !self.operation.start(OperationKind::Update) {
+        if !self.start_operation(OperationKind::Update) {
             return;
         }
-        self.upgrade_errors.clear();
         self.operation.dismiss_confirmation();
         self.status = format!("프로젝트 {}개 업데이트 시작...", plans.len());
         let Some(cancel) = self.operation.cancel_token() else {
@@ -266,10 +265,40 @@ impl DepPilotView {
                     .child(Self::button_enabled("업데이트 실행 승인", !self.operation.is_busy()).on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
             ))
             .when(self.operation.awaiting_confirmation(), |content| content.child(self.upgrade_preview()))
-            .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(i18n::diagnostic(i18n::text(format!("업데이트 실패 · {error}"))))))
+            .when(!self.upgrade_errors.is_empty(),|content|content.child(self.upgrade_error_banner(cx)))
             .when(self.dependencies.is_empty(), |content| content.child(div().p_6().rounded_lg().bg(rgb(0x1e293b))
                 .child(i18n::text("아직 불러온 라이브러리가 없습니다"))
                 .child(div().mt_2().text_sm().text_color(rgb(0x94a3b8)).child(i18n::text("프로젝트 탭에서 항목을 선택한 뒤 ‘선택 프로젝트 Scan’을 실행하세요.")))))
+    }
+}
+
+impl DepPilotView {
+    fn upgrade_error_banner(&self, cx: &mut Context<Self>) -> gpui::Div {
+        div()
+            .p_3()
+            .rounded_md()
+            .bg(rgb(0x4c2f16))
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(
+                div()
+                    .flex()
+                    .justify_between()
+                    .items_center()
+                    .child(i18n::text("업데이트 실패"))
+                    .child(Self::button("닫기").id("dismiss-upgrade-errors").on_click(
+                        cx.listener(|this, _, _, cx| {
+                            this.upgrade_errors.clear();
+                            cx.notify();
+                        }),
+                    )),
+            )
+            .children(
+                self.upgrade_errors
+                    .iter()
+                    .map(|error| div().child(i18n::diagnostic(i18n::text(error)))),
+            )
     }
 }
 

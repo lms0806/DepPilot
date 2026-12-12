@@ -4,7 +4,7 @@ use deppilot_storage::config::SshProject;
 
 impl DepPilotView {
     fn browse_ssh(&mut self, source: SshProject, path: Option<String>, cx: &mut Context<Self>) {
-        if !self.operation.start(OperationKind::FolderDiscovery) {
+        if !self.start_operation(OperationKind::FolderDiscovery) {
             return;
         }
         self.status = i18n::text("SSH 폴더를 불러오는 중...");
@@ -175,7 +175,7 @@ impl DepPilotView {
             return;
         };
         source.path = listing.path.clone();
-        if !self.operation.start(OperationKind::FolderDiscovery) {
+        if !self.start_operation(OperationKind::FolderDiscovery) {
             return;
         }
         source.root_group = Some(format!(

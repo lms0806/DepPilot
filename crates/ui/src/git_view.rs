@@ -305,7 +305,7 @@ impl DepPilotView {
             self.status = "프로젝트를 먼저 선택하세요".into();
             return;
         };
-        if !self.operation.start(OperationKind::Git) {
+        if !self.start_operation(OperationKind::Git) {
             return;
         }
         self.pending_git_discard = None;
