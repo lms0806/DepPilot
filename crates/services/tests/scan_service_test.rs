@@ -3,6 +3,66 @@ use deppilot_storage::config::{RegisteredProject, new_project_id};
 use std::fs;
 
 #[test]
+fn workspace_members_use_root_lock_even_for_member_only_dependencies() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[workspace]\nmembers=['first', 'second']\nresolver='2'\n",
+    )
+    .unwrap();
+    for member in ["first", "second"] {
+        let path = dir.path().join(member);
+        fs::create_dir_all(path.join("src")).unwrap();
+        fs::write(path.join("src/lib.rs"), "").unwrap();
+        fs::write(
+            path.join("Cargo.toml"),
+            format!(
+                "[package]\nname='{member}'\nversion='0.1.0'\nedition='2024'\n[dependencies]\nserde='1'\n"
+            ),
+        )
+        .unwrap();
+    }
+    // One stale member lock and one malformed member lock must both be ignored.
+    let stale = "version=4\n[[package]]\nname='serde'\nversion='1.0.100'\n";
+    fs::write(dir.path().join("first/Cargo.lock"), stale).unwrap();
+    fs::write(dir.path().join("second/Cargo.lock"), "not valid TOML").unwrap();
+    fs::write(
+        dir.path().join("Cargo.lock"),
+        "version=4\n[[package]]\nname='serde'\nversion='1.0.230'\n",
+    )
+    .unwrap();
+    let project = RegisteredProject {
+        ssh: None,
+        id: new_project_id(),
+        name: "workspace".into(),
+        path: dir.path().to_owned(),
+        enabled: true,
+        detected_from: None,
+    };
+
+    let (rows, errors) = scan::project_dependencies(0, &project);
+
+    assert!(errors.is_empty(), "{errors:?}");
+    assert_eq!(rows.len(), 2);
+    for member in ["first", "second"] {
+        let row = rows
+            .iter()
+            .find(|row| row.crate_name.as_deref() == Some(member))
+            .unwrap();
+        assert_eq!(row.dependency.name, "serde");
+        assert_eq!(row.dependency.current_version.as_deref(), Some("1.0.230"));
+    }
+    assert_eq!(
+        fs::read_to_string(dir.path().join("first/Cargo.lock")).unwrap(),
+        stale
+    );
+    assert_eq!(
+        fs::read_to_string(dir.path().join("second/Cargo.lock")).unwrap(),
+        "not valid TOML"
+    );
+}
+
+#[test]
 fn scans_dependencies_without_ui_and_retains_project_identity() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(

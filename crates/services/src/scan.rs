@@ -43,6 +43,8 @@ pub(crate) fn scan_files(
         };
         match workspace {
             Ok(workspace_crates) => {
+                // All member manifests share this root lock snapshot, including
+                // dependencies declared only in a member. Ignore member lockfiles.
                 let lock_versions =
                     cargo::CargoLockVersions::read(&project.path.join("Cargo.lock"));
                 for workspace_crate in workspace_crates {
