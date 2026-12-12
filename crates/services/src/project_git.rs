@@ -46,6 +46,20 @@ impl<'a> ProjectGit<'a> {
         Ok(GitStatus {
             branch,
             entries: lines.map(str::to_owned).collect(),
+            has_commits: {
+                let output = remote::output(
+                    self.source()?,
+                    &self.root()?,
+                    &remote::args(&["git", "rev-parse", "--verify", "--quiet", "HEAD^{commit}"]),
+                )?;
+                if output.status.code() == Some(1) {
+                    false
+                } else if output.status.success() {
+                    true
+                } else {
+                    return Err(redact(&String::from_utf8_lossy(&output.stderr)));
+                }
+            },
         })
     }
     pub fn changed_files(&self, staged: bool) -> Result<Vec<ChangedFile>, String> {

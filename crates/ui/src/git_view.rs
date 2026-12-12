@@ -36,6 +36,13 @@ fn refreshed_selection(
 }
 
 impl DepPilotView {
+    fn can_push(&self) -> bool {
+        !self.operation.is_busy()
+            && self
+                .git_status
+                .as_ref()
+                .is_some_and(|status| status.has_commits)
+    }
     fn git_stage_all_button(
         &self,
         staged: bool,
@@ -274,6 +281,9 @@ impl DepPilotView {
 
     fn start_git_operation(&mut self, operation: GitOperation, cx: &mut Context<Self>) {
         if self.operation.is_busy() {
+            return;
+        }
+        if matches!(operation, GitOperation::Push) && !self.can_push() {
             return;
         }
         let Some(project) = self
@@ -578,9 +588,13 @@ impl DepPilotView {
                         div()
                             .flex()
                             .gap_2()
-                            .child(Self::button("Push").bg(rgb(0x2563eb)).on_click(cx.listener(
-                                |this, _, _, cx| this.start_git_operation(GitOperation::Push, cx),
-                            )))
+                            .child(
+                                Self::button("Push")
+                                    .bg(rgb(if self.can_push() { 0x2563eb } else { 0x334155 }))
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start_git_operation(GitOperation::Push, cx)
+                                    })),
+                            )
                             .child(Self::button("새로고침").on_click(cx.listener(
                                 |this, _, _, cx| {
                                     this.load_git_changes(cx);

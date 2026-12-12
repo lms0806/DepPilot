@@ -13,6 +13,8 @@ use crate::redaction::redact;
 pub struct GitStatus {
     pub branch: String,
     pub entries: Vec<String>,
+    #[serde(default)]
+    pub has_commits: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangedFile {
@@ -53,7 +55,7 @@ pub fn status(repo: &Path) -> Result<GitStatus, GitError> {
     let root = repository_root(repo)?;
     let output = hidden_command("git")
         .args(["status", "--porcelain=v1", "--branch"])
-        .current_dir(root)
+        .current_dir(&root)
         .output()?;
     if !output.status.success() {
         return Err(GitError::Failed(
@@ -73,7 +75,20 @@ pub fn status(repo: &Path) -> Result<GitStatus, GitError> {
     Ok(GitStatus {
         branch,
         entries: lines.map(str::to_owned).collect(),
+        has_commits: has_commits(&root)?,
     })
+}
+
+pub fn has_commits(repo: &Path) -> Result<bool, GitError> {
+    let output = hidden_command("git")
+        .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+        .current_dir(repo)
+        .output()?;
+    if output.status.code() == Some(1) {
+        return Ok(false);
+    }
+    command_result(&output)?;
+    Ok(true)
 }
 
 pub fn paths_have_changes(repo: &Path, paths: &[PathBuf]) -> Result<bool, GitError> {

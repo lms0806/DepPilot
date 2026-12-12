@@ -232,3 +232,38 @@ fn unstage_all_preserves_worktree_changes_and_head() {
         head
     );
 }
+
+#[test]
+fn commit_history_stays_unavailable_until_the_first_commit() {
+    use deppilot_core::git::status;
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init"]);
+    assert!(
+        !status(root).unwrap().has_commits,
+        "A newly initialized repository has no commits"
+    );
+    fs::write(root.join("new.txt"), "first\n").unwrap();
+    stage_all(root).unwrap();
+    assert!(
+        !status(root).unwrap().has_commits,
+        "Staging changes must not enable Push"
+    );
+    git(root, &["config", "user.name", "DepPilot Test"]);
+    git(root, &["config", "user.email", "deppilot@example.invalid"]);
+    git(root, &["commit", "-m", "initial"]);
+    assert!(
+        status(root).unwrap().has_commits,
+        "The first commit must enable history availability"
+    );
+    fs::write(root.join("new.txt"), "modified\n").unwrap();
+    assert!(
+        status(root).unwrap().has_commits,
+        "Unstaged edits must not hide existing commit history"
+    );
+    git(root, &["checkout", "--orphan", "empty-branch"]);
+    assert!(
+        !status(root).unwrap().has_commits,
+        "History on another branch must not enable Push on an unborn branch"
+    );
+}
