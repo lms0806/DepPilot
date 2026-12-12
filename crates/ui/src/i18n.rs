@@ -93,6 +93,7 @@ const STATUS_TEMPLATES: &[(&str, &str)] = &[
     ("Git unstage 중: {}", "Unstaging: {}"),
     ("Git stage 중: {}", "Staging: {}"),
     ("Git 전체 stage 중: {}", "Staging all changes: {}"),
+    ("Git 전체 unstage 중: {}", "Unstaging all changes: {}"),
     ("Git 되돌리기 중: {}", "Discarding changes: {}"),
     ("변경 사항 되돌리기 완료: {}", "Changes discarded: {}"),
     ("Git 커밋 중: {}", "Committing: {}"),
@@ -194,6 +195,7 @@ pub(super) fn text(value: impl AsRef<str>) -> String {
 
 const TRANSLATIONS: &[(&str, &str)] = &[
     ("전체 Stage 완료", "All changes staged"),
+    ("전체 Unstage 완료", "All changes unstaged"),
     (
         "이 파일의 변경 사항을 되돌릴까요?",
         "Discard changes to this file?",

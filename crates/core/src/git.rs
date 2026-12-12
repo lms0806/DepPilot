@@ -265,6 +265,16 @@ pub fn stage_all(repo: &Path) -> Result<(), GitError> {
     command_result(&output)
 }
 
+/// Reset only index entries, preserving HEAD and all working-tree files.
+pub fn unstage_all(repo: &Path) -> Result<(), GitError> {
+    let root = repository_root(repo)?;
+    let output = hidden_command("git")
+        .args(["reset", "--", "."])
+        .current_dir(root)
+        .output()?;
+    command_result(&output)
+}
+
 /// Discard only worktree edits; the index (including partially staged content) is preserved.
 pub fn discard_file(repo: &Path, path: &str) -> Result<(), GitError> {
     let relative = validate_relative_path(path)?;

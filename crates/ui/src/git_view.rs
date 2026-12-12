@@ -6,6 +6,7 @@ enum GitOperation {
     Diff(String, bool),
     Stage(String, bool),
     StageAll,
+    UnstageAll,
     Discard(String),
     Commit(String),
     Push,
@@ -35,10 +36,23 @@ fn refreshed_selection(
 }
 
 impl DepPilotView {
-    fn git_stage_all_button(&self, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
-        let enabled = !self.operation.is_busy() && !self.git_unstaged_files.is_empty();
+    fn git_stage_all_button(
+        &self,
+        staged: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let files = if staged {
+            &self.git_staged_files
+        } else {
+            &self.git_unstaged_files
+        };
+        let enabled = !self.operation.is_busy() && !files.is_empty();
         div()
-            .id("git-stage-all")
+            .id(if staged {
+                "git-unstage-all"
+            } else {
+                "git-stage-all"
+            })
             .w(px(24.))
             .h(px(24.))
             .flex_shrink_0()
@@ -47,10 +61,22 @@ impl DepPilotView {
             .justify_center()
             .rounded_md()
             .bg(rgb(if enabled { 0x334155 } else { 0x1e293b }))
-            .child("+")
-            .on_click(cx.listener(|this, _, _, cx| {
-                if !this.operation.is_busy() && !this.git_unstaged_files.is_empty() {
-                    this.start_git_operation(GitOperation::StageAll, cx);
+            .child(if staged { "−" } else { "+" })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let files = if staged {
+                    &this.git_staged_files
+                } else {
+                    &this.git_unstaged_files
+                };
+                if !this.operation.is_busy() && !files.is_empty() {
+                    this.start_git_operation(
+                        if staged {
+                            GitOperation::UnstageAll
+                        } else {
+                            GitOperation::StageAll
+                        },
+                        cx,
+                    );
                 }
             }))
     }
@@ -268,6 +294,7 @@ impl DepPilotView {
             GitOperation::Stage(path, true) => format!("Git unstage 중: {path}"),
             GitOperation::Stage(path, false) => format!("Git stage 중: {path}"),
             GitOperation::StageAll => format!("Git 전체 stage 중: {}", project.name),
+            GitOperation::UnstageAll => format!("Git 전체 unstage 중: {}", project.name),
             GitOperation::Discard(path) => format!("Git 되돌리기 중: {path}"),
             GitOperation::Commit(_) => format!("Git 커밋 중: {}", project.name),
             GitOperation::Push => format!("Pushing: {}", project.name),
@@ -287,6 +314,11 @@ impl DepPilotView {
                         git.stage_all()?;
                         staged_selection = true;
                         Some("전체 Stage 완료".into())
+                    }
+                    GitOperation::UnstageAll => {
+                        git.unstage_all()?;
+                        staged_selection = false;
+                        Some("전체 Unstage 완료".into())
                     }
                     GitOperation::Discard(path) => {
                         git.discard_file(&path)?;
@@ -605,7 +637,7 @@ impl DepPilotView {
                                         "CHANGES · {}개",
                                         self.git_unstaged_files.len()
                                     )))
-                                    .child(self.git_stage_all_button(cx)),
+                                    .child(self.git_stage_all_button(false, cx)),
                             )
                             .child(
                                 div()
@@ -632,10 +664,14 @@ impl DepPilotView {
                                     .border_color(rgb(0x334155))
                                     .text_sm()
                                     .text_color(rgb(0x94a3b8))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
                                     .child(i18n::text(format!(
                                         "STAGED CHANGES · {}개",
                                         self.git_staged_files.len()
-                                    ))),
+                                    )))
+                                    .child(self.git_stage_all_button(true, cx)),
                             )
                             .child(
                                 div()

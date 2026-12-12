@@ -188,6 +188,7 @@ Git 탭에서 작업할 프로젝트를 선택하고 변경 파일을 클릭하�
 | `CHANGES` 파일 옆 `+` | 해당 파일 stage |
 | `CHANGES` 제목 오른쪽 `+` | 저장소의 변경 파일 전체 stage |
 | `STAGED CHANGES` 파일 옆 `−` | 해당 파일 unstage |
+| `STAGED CHANGES` 제목 오른쪽 `−` | 파일 내용을 유지하고 전체 unstage |
 | `CHANGES` 파일 옆 `↶` | 확인 후 해당 파일의 변경 사항 버리기 |
 | `새로고침` | 변경 파일·diff 다시 조회 |
 | `Commit` | 입력한 메시지로 stage한 변경 커밋 |

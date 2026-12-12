@@ -1,5 +1,6 @@
 use deppilot_core::git::{
-    diff_file, parse_changed_files, stage_all, stage_file, unstage_file, working_changes,
+    diff_file, parse_changed_files, stage_all, stage_file, unstage_all, unstage_file,
+    working_changes,
 };
 use std::{collections::BTreeSet, fs, path::Path, process::Command};
 
@@ -155,5 +156,79 @@ fn stage_all_from_nested_project_includes_modifications_deletions_and_new_files(
             .unwrap()
             .contains("+all changes"),
         "Stage all must include the remaining portion of partially staged files"
+    );
+}
+
+#[test]
+fn unstage_all_without_a_commit_keeps_all_new_files() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init"]);
+    fs::create_dir(root.join("nested")).unwrap();
+    fs::write(root.join("한글.txt"), "staged\n").unwrap();
+    fs::write(root.join("nested/new.txt"), "new\n").unwrap();
+    stage_all(root).unwrap();
+    fs::write(root.join("한글.txt"), "unstaged edits\n").unwrap();
+    unstage_all(&root.join("nested")).unwrap();
+    let (unstaged, staged) = working_changes(root).unwrap();
+    assert!(
+        staged.is_empty(),
+        "All additions must be removed from the index even before the first commit"
+    );
+    assert_eq!(unstaged.len(), 2);
+    assert_eq!(
+        fs::read_to_string(root.join("한글.txt")).unwrap(),
+        "unstaged edits\n"
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("nested/new.txt")).unwrap(),
+        "new\n"
+    );
+}
+
+#[test]
+fn unstage_all_preserves_worktree_changes_and_head() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    git(root, &["init"]);
+    git(root, &["config", "user.name", "DepPilot Test"]);
+    git(root, &["config", "user.email", "deppilot@example.invalid"]);
+    for name in ["modified.txt", "deleted.txt"] {
+        fs::write(root.join(name), "original\n").unwrap();
+    }
+    stage_all(root).unwrap();
+    git(root, &["commit", "-m", "initial"]);
+    let head = Command::new("git")
+        .args(["rev-parse", "HEAD"])
+        .current_dir(root)
+        .output()
+        .unwrap()
+        .stdout;
+    fs::write(root.join("modified.txt"), "staged\n").unwrap();
+    fs::remove_file(root.join("deleted.txt")).unwrap();
+    fs::write(root.join("new.txt"), "new\n").unwrap();
+    stage_all(root).unwrap();
+    fs::write(root.join("modified.txt"), "worktree\n").unwrap();
+    unstage_all(root).unwrap();
+    let (unstaged, staged) = working_changes(root).unwrap();
+    assert!(staged.is_empty(), "All staged entries must be cleared");
+    assert_eq!(unstaged.len(), 3);
+    assert_eq!(
+        fs::read_to_string(root.join("modified.txt")).unwrap(),
+        "worktree\n"
+    );
+    assert!(
+        !root.join("deleted.txt").exists(),
+        "Unstaging must not restore a deleted file"
+    );
+    assert_eq!(fs::read_to_string(root.join("new.txt")).unwrap(), "new\n");
+    assert_eq!(
+        Command::new("git")
+            .args(["rev-parse", "HEAD"])
+            .current_dir(root)
+            .output()
+            .unwrap()
+            .stdout,
+        head
     );
 }
