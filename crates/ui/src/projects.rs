@@ -556,7 +556,10 @@ impl DepPilotView {
                     } else {
                         rgb(0x1e293b)
                     })
-                    .cursor_pointer()
+                    .when(!self.operation.is_busy(), |control| {
+                        control.cursor_pointer()
+                    })
+                    .when(self.operation.is_busy(), |control| control.cursor_default())
                     .child(i18n::text(format!(
                         "{} {}",
                         if selected { "☑" } else { "☐" },
@@ -717,11 +720,11 @@ impl DepPilotView {
                             .flex()
                             .gap_2().flex_wrap()
                             .child(
-                                Self::button(if all_selected {
+                                Self::button_enabled(if all_selected {
                                     "전체 선택 해제"
                                 } else {
                                     "모든 프로젝트 선택"
-                                })
+                                },!self.operation.is_busy() && !self.config.projects.is_empty())
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         this.toggle_all_projects();
@@ -730,18 +733,12 @@ impl DepPilotView {
                                 )),
                             )
                             .child(
-                                Self::button("+ 폴더 등록").on_click(cx.listener(Self::add_folder)),
+                                Self::button_enabled("+ 폴더 등록", !self.operation.is_busy()).on_click(cx.listener(Self::add_folder)),
                             )
                             .child(
-                                div()
+                                Self::button_enabled("선택 등록 삭제",!self.operation.is_busy() && !self.selected_projects.is_empty())
                                     .id("remove-project")
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_md()
-                                    .bg(rgb(0x1e293b)).text_color(rgb(0xfca5a5))
-                                    .hover(|style| style.bg(rgb(0x4c1d1d)))
-                                    .cursor_pointer()
-                                    .child(i18n::text("선택 등록 삭제"))
+                                    .text_color(rgb(0xfca5a5))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.remove_selected_projects();
                                         cx.notify();
@@ -774,20 +771,20 @@ impl DepPilotView {
                 div()
                     .flex()
                     .gap_2()
-                    .child(Self::button("선택 프로젝트 Scan").on_click(cx.listener(
+                    .child(Self::button_enabled("선택 프로젝트 Scan", !self.operation.is_busy() && !self.selected_projects.is_empty()).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.scan_selected(cx);
                             cx.notify();
                         },
                     )))
                     .child(
-                        Self::button(if self.operation.can_cancel() {
+                        Self::button_enabled(if self.operation.can_cancel() {
                             "검증 실행 중..."
                         } else if self.operation.is_busy() {
                             "작업 진행중..."
                         } else {
                             "선택 프로젝트 검증"
-                        })
+                        },!self.operation.is_busy() && !self.selected_projects.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.validate_selected_projects(cx);
                             cx.notify();

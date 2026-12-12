@@ -251,10 +251,10 @@ impl DepPilotView {
                             })),
                     )
                     .child(div().flex().flex_wrap().gap_2().child(
-                        Self::button(if self.operation.is_busy() { "처리 중..." } else { "최신 버전 + OSV 검사" })
+                        Self::button_enabled(if self.operation.is_busy() { "처리 중..." } else { "최신 버전 + OSV 검사" }, !self.operation.is_busy() && !self.dependencies.is_empty())
                             .on_click(cx.listener(|this, _, _, cx| { if !this.operation.is_busy() { this.check_network(cx); cx.notify(); } })),
                     ).child(
-                        Self::button("선택 항목 업데이트")
+                        Self::button_enabled("선택 항목 업데이트", !self.operation.is_busy() && !self.selected_dependencies.is_empty())
                             .bg(rgb(0x2563eb))
                             .on_click(cx.listener(|this, _, _, cx| { if !this.operation.is_busy() { this.prepare_upgrade(cx); cx.notify(); } })),
                     )),
@@ -263,7 +263,7 @@ impl DepPilotView {
             .when(self.operation.awaiting_confirmation(), |content| content.child(
                 div().p_3().rounded_md().bg(rgb(0x4c2f16)).flex().justify_between().items_center()
                     .child(i18n::text(format!("선택한 {}개 패키지를 프로젝트별로 업데이트하고 검증합니다. 실패·취소 시 manifest와 lock 파일을 복원합니다. 빌드 산출물과 스크립트 부수 효과는 복원하지 않습니다.", self.selected_dependencies.len())))
-                    .child(Self::button("업데이트 실행 승인").on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
+                    .child(Self::button_enabled("업데이트 실행 승인", !self.operation.is_busy()).on_click(cx.listener(|this, _, _, cx| { this.execute_upgrade(cx); cx.notify(); })))
             ))
             .when(self.operation.awaiting_confirmation(), |content| content.child(self.upgrade_preview()))
             .children(self.upgrade_errors.iter().map(|error| div().p_3().rounded_md().bg(rgb(0x4c2f16)).child(i18n::diagnostic(i18n::text(format!("업데이트 실패 · {error}"))))))

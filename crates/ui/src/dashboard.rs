@@ -2,6 +2,12 @@ use super::*;
 
 impl DepPilotView {
     pub(super) fn button(label: impl Into<SharedString>) -> gpui::Stateful<gpui::Div> {
+        Self::button_enabled(label, true)
+    }
+    pub(super) fn button_enabled(
+        label: impl Into<SharedString>,
+        enabled: bool,
+    ) -> gpui::Stateful<gpui::Div> {
         let label: SharedString = label.into();
         let label: SharedString = i18n::text(label.as_ref()).into();
         div()
@@ -12,8 +18,10 @@ impl DepPilotView {
             .border_1()
             .border_color(rgb(0x334155))
             .bg(rgb(0x1e293b))
-            .hover(|s| s.bg(rgb(0x334155)))
-            .cursor_pointer()
+            .when(enabled, |button| {
+                button.cursor_pointer().hover(|s| s.bg(rgb(0x334155)))
+            })
+            .when(!enabled, |button| button.cursor_default().opacity(0.5))
             .child(i18n::text(label))
     }
     pub(super) fn nav(

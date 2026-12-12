@@ -1,5 +1,49 @@
 use super::*;
+use gpui::CursorStyle;
 use gpui::TestAppContext;
+
+#[test]
+fn disabled_buttons_use_the_default_cursor() {
+    let mut disabled = DepPilotView::button_enabled("Push", false);
+    assert_eq!(disabled.style().mouse_cursor, Some(CursorStyle::Arrow));
+    let mut enabled = DepPilotView::button_enabled("Push", true);
+    assert_eq!(
+        enabled.style().mouse_cursor,
+        Some(CursorStyle::PointingHand)
+    );
+}
+
+#[gpui::test]
+fn bulk_git_button_cursor_follows_available_changes_and_busy_state(cx: &mut TestAppContext) {
+    let view = cx.new(|cx| {
+        let mut config = AppConfig::default();
+        config.settings.auto_scan = false;
+        DepPilotView::with_config(config, PathBuf::new(), String::new(), cx)
+    });
+    view.update(cx, |view, cx| {
+        for staged in [false, true] {
+            assert_eq!(
+                view.git_stage_all_button(staged, cx).style().mouse_cursor,
+                Some(CursorStyle::Arrow)
+            );
+        }
+        view.git_unstaged_files.push(file("modified"));
+        view.git_staged_files.push(file("staged"));
+        for staged in [false, true] {
+            assert_eq!(
+                view.git_stage_all_button(staged, cx).style().mouse_cursor,
+                Some(CursorStyle::PointingHand)
+            );
+        }
+        view.operation.start(OperationKind::Git);
+        for staged in [false, true] {
+            assert_eq!(
+                view.git_stage_all_button(staged, cx).style().mouse_cursor,
+                Some(CursorStyle::Arrow)
+            );
+        }
+    });
+}
 
 #[gpui::test]
 fn push_requires_loaded_commit_history_and_no_running_operation(cx: &mut TestAppContext) {

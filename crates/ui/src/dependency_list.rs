@@ -303,8 +303,12 @@ impl DepPilotView {
             .bg(rgb(if selected { 0x1e3a5f } else { 0x111827 }))
             .border_b_1()
             .border_color(rgb(0x334155))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(0x1e293b)))
+            .when(!self.operation.is_busy(), |control| {
+                control
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(0x1e293b)))
+            })
+            .when(self.operation.is_busy(), |control| control.cursor_default())
             .child(
                 div()
                     .flex()

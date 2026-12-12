@@ -65,7 +65,7 @@ impl DepPilotView {
             (UpdateTarget::Security, "취약점 수정 버전"),
         ] {
             choices = choices.child(
-                Self::button(label)
+                Self::button_enabled(label, !self.operation.is_busy())
                     .bg(rgb(if self.update_target == target {
                         0x2563eb
                     } else {

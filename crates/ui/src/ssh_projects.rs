@@ -58,8 +58,13 @@ impl DepPilotView {
                     .id(("ssh-directory", index))
                     .p_2()
                     .rounded_md()
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(0x334155)))
+                    .when(!self.operation.is_busy(), |control| {
+                        control.cursor_pointer()
+                    })
+                    .when(self.operation.is_busy(), |control| control.cursor_default())
+                    .when(!self.operation.is_busy(), |control| {
+                        control.hover(|style| style.bg(rgb(0x334155)))
+                    })
                     .child(format!("▸ {name}/"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.browse_ssh(source.clone(), Some(path.clone()), cx)
@@ -91,25 +96,33 @@ impl DepPilotView {
                     .flex()
                     .gap_2()
                     .items_center()
-                    .child(Self::button("상위 폴더").on_click(cx.listener(
-                        move |this, _, _, cx| {
-                            this.browse_ssh(parent_source.clone(), Some(parent.clone()), cx)
-                        },
-                    )))
-                    .child(div().flex_1().min_w_0().child(self.ssh_path_input.clone()))
-                    .child(Self::button("이동").on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(source) = &this.ssh_connected {
-                            let path = this.ssh_path_input.read(cx).text().trim().to_owned();
-                            if !path.starts_with('/') {
-                                this.status = "Enter an absolute remote folder path.".into();
-                                cx.notify();
-                                return;
-                            }
-                            this.browse_ssh(source.clone(), Some(path), cx);
-                        }
-                    })))
                     .child(
-                        Self::button("현재 폴더 등록")
+                        Self::button_enabled("상위 폴더", !self.operation.is_busy()).on_click(
+                            cx.listener(move |this, _, _, cx| {
+                                this.browse_ssh(parent_source.clone(), Some(parent.clone()), cx)
+                            }),
+                        ),
+                    )
+                    .child(div().flex_1().min_w_0().child(self.ssh_path_input.clone()))
+                    .child(
+                        Self::button_enabled("이동", !self.operation.is_busy()).on_click(
+                            cx.listener(|this, _, _, cx| {
+                                if let Some(source) = &this.ssh_connected {
+                                    let path =
+                                        this.ssh_path_input.read(cx).text().trim().to_owned();
+                                    if !path.starts_with('/') {
+                                        this.status =
+                                            "Enter an absolute remote folder path.".into();
+                                        cx.notify();
+                                        return;
+                                    }
+                                    this.browse_ssh(source.clone(), Some(path), cx);
+                                }
+                            }),
+                        ),
+                    )
+                    .child(
+                        Self::button_enabled("현재 폴더 등록", !self.operation.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| this.register_ssh_folder(cx))),
                     ),
             )
@@ -140,14 +153,16 @@ impl DepPilotView {
                     ),
             )
             .child(
-                Self::button("연결 해제").on_click(cx.listener(|this, _, _, cx| {
-                    if this.operation.is_busy() {
-                        return;
-                    }
-                    this.ssh_connected = None;
-                    this.ssh_browser = None;
-                    cx.notify();
-                })),
+                Self::button_enabled("연결 해제", !self.operation.is_busy()).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        if this.operation.is_busy() {
+                            return;
+                        }
+                        this.ssh_connected = None;
+                        this.ssh_browser = None;
+                        cx.notify();
+                    },
+                )),
             )
     }
 
@@ -251,7 +266,10 @@ impl DepPilotView {
                             .p_3()
                             .rounded_md()
                             .bg(rgb(0x1e293b))
-                            .cursor_pointer()
+                            .when(!self.operation.is_busy(), |control| {
+                                control.cursor_pointer()
+                            })
+                            .when(self.operation.is_busy(), |control| control.cursor_default())
                             .child(format!(
                                 "{} · {}@{}:{}",
                                 source.session_name, source.username, source.host, source.port
@@ -285,7 +303,7 @@ impl DepPilotView {
                         }
                     }).detach();
                 }))))
-            .child(Self::button("세션 연결").on_click(cx.listener(|this, _, _, cx| {
+            .child(Self::button_enabled("세션 연결", !self.operation.is_busy()).on_click(cx.listener(|this, _, _, cx| {
                 if this.operation.is_busy() { return; }
                 let port_text = this.ssh_port_input.read(cx).text().trim();
                 let port = if port_text.is_empty() { Ok(22) } else { port_text.parse::<u16>() };

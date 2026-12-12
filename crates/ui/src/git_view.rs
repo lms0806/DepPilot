@@ -68,6 +68,12 @@ impl DepPilotView {
             .justify_center()
             .rounded_md()
             .bg(rgb(if enabled { 0x334155 } else { 0x1e293b }))
+            .when(enabled, |button| {
+                button
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(0x475569)))
+            })
+            .when(!enabled, |button| button.cursor_default().opacity(0.5))
             .child(if staged { "−" } else { "+" })
             .on_click(cx.listener(move |this, _, _, cx| {
                 let files = if staged {
@@ -121,7 +127,7 @@ impl DepPilotView {
             .child(format!("{} · {}{path}",project.name,if project.ssh.is_some(){"SSH · "}else{""}))
             .child(i18n::text(if untracked {"새 파일이 삭제됩니다. 이 작업은 취소할 수 없습니다."}else{"스테이징하지 않은 변경 사항이 삭제됩니다. 스테이징된 내용은 유지됩니다. 이 작업은 취소할 수 없습니다."}))
             .child(div().flex().gap_2()
-                .child(Self::button("되돌리기").bg(rgb(0xb91c1c)).on_click(cx.listener(|this,_,_,cx| {
+                .child(Self::button_enabled("되돌리기", !self.operation.is_busy()).bg(rgb(0xb91c1c)).on_click(cx.listener(|this,_,_,cx| {
                     if this.operation.is_busy(){return;}
                     if let Some((id,path))=this.pending_git_discard.take()
                         && this.selected_project.and_then(|index|this.config.projects.get(index)).is_some_and(|project|project.id==id) {
@@ -166,7 +172,7 @@ impl DepPilotView {
                             .child(self.commit_input.clone()),
                     )
                     .child(
-                        Self::button("Commit")
+                        Self::button_enabled("Commit", can_commit)
                             .bg(rgb(if can_commit { 0x2563eb } else { 0x334155 }))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if !this.operation.is_busy() && !this.git_staged_files.is_empty() {
@@ -207,8 +213,13 @@ impl DepPilotView {
                     .bg(rgb(if selected { 0x1e3a5f } else { 0x111827 }))
                     .border_1()
                     .border_color(rgb(if selected { 0x60a5fa } else { 0x334155 }))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(0x334155)))
+                    .when(!self.operation.is_busy(), |control| {
+                        control.cursor_pointer()
+                    })
+                    .when(self.operation.is_busy(), |control| control.cursor_default())
+                    .when(!self.operation.is_busy(), |control| {
+                        control.hover(|style| style.bg(rgb(0x334155)))
+                    })
                     .child(format!(
                         "{} {}{name}",
                         if selected { "●" } else { "○" },
@@ -466,9 +477,14 @@ impl DepPilotView {
                     .px_3()
                     .py_2()
                     .rounded_md()
-                    .cursor_pointer()
+                    .when(!self.operation.is_busy(), |control| {
+                        control.cursor_pointer()
+                    })
+                    .when(self.operation.is_busy(), |control| control.cursor_default())
                     .when(selected, |style| style.bg(rgb(0x1e3a5f)))
-                    .hover(|style| style.bg(rgb(0x1e293b)))
+                    .when(!self.operation.is_busy(), |control| {
+                        control.hover(|style| style.bg(rgb(0x1e293b)))
+                    })
                     .child(
                         div()
                             .flex_1()
@@ -500,7 +516,9 @@ impl DepPilotView {
                                         .rounded_md()
                                         .bg(rgb(0x334155))
                                         .text_color(rgb(0xfca5a5))
-                                        .hover(|style| style.bg(rgb(0x7f1d1d)))
+                                        .when(!self.operation.is_busy(), |control| {
+                                            control.hover(|style| style.bg(rgb(0x7f1d1d)))
+                                        })
                                         .child("↶")
                                         .on_click(cx.listener(move |this, _, _, cx| {
                                             cx.stop_propagation();
@@ -526,7 +544,9 @@ impl DepPilotView {
                                     .items_center()
                                     .justify_center()
                                     .bg(rgb(0x334155))
-                                    .hover(|style| style.bg(rgb(0x475569)))
+                                    .when(!self.operation.is_busy(), |control| {
+                                        control.hover(|style| style.bg(rgb(0x475569)))
+                                    })
                                     .text_color(rgb(0xffffff))
                                     .child(if staged { "−" } else { "+" })
                                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -589,18 +609,19 @@ impl DepPilotView {
                             .flex()
                             .gap_2()
                             .child(
-                                Self::button("Push")
+                                Self::button_enabled("Push", self.can_push())
                                     .bg(rgb(if self.can_push() { 0x2563eb } else { 0x334155 }))
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.start_git_operation(GitOperation::Push, cx)
                                     })),
                             )
-                            .child(Self::button("새로고침").on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.load_git_changes(cx);
-                                    cx.notify();
-                                },
-                            ))),
+                            .child(
+                                Self::button_enabled("새로고침", !self.operation.is_busy())
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.load_git_changes(cx);
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
             .child(self.git_project_selector(cx))
