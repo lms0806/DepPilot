@@ -79,7 +79,7 @@ impl DepPilotView {
                     }))))
             .child(div().text_sm().text_color(rgb(0xcbd5e1)).child(i18n::text("검사 간격 · 선택하면 자동 검사가 켜집니다")))
             .child(intervals)
-            .child(settings_hint("활성화된 모든 등록 프로젝트를 다시 스캔합니다. 자동 검사를 꺼도 Dependencies에서 수동으로 검사할 수 있습니다."));
+            .child(settings_hint("선택한 활성 프로젝트만 다시 스캔합니다. 자동 검사를 꺼도 Dependencies에서 수동으로 검사할 수 있습니다."));
         let discovery = settings_card(
             "프로젝트 폴더 탐색",
             "폴더를 등록할 때 하위 프로젝트를 찾는 범위를 설정합니다.",

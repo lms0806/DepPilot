@@ -363,10 +363,12 @@ impl DepPilotView {
             .projects
             .iter()
             .enumerate()
-            .filter_map(|(index, project)| project.enabled.then_some(index))
+            .filter_map(|(index, project)| {
+                (project.enabled && self.selected_projects.contains(&index)).then_some(index)
+            })
             .collect::<Vec<_>>();
         if indices.is_empty() {
-            self.status = "자동 검사 대기: 활성화된 프로젝트가 없습니다".into();
+            self.status = "자동 검사 대기: 선택한 활성 프로젝트가 없습니다".into();
             return;
         }
         self.start_dependency_scan_for(indices, true, cx);

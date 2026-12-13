@@ -70,6 +70,10 @@ fn empty_scan_selection_stays_empty_while_git_target_can_be_restored(cx: &mut Te
             view.selected_projects.is_empty(),
             "Automatic scan must not change an explicitly empty selection"
         );
+        assert!(
+            !view.operation.is_busy(),
+            "An empty selection must not start an automatic scan"
+        );
         assert_eq!(view.selected_project, Some(0));
         view.save_project_selection();
     });
@@ -86,6 +90,51 @@ fn empty_scan_selection_stays_empty_while_git_target_can_be_restored(cx: &mut Te
         );
         assert_eq!(view.selected_project, Some(0));
     });
+}
+
+#[gpui::test]
+fn automatic_checks_do_not_bring_unselected_ssh_projects_back_into_scan_results(
+    cx: &mut TestAppContext,
+) {
+    let path = SelectionConfig::new();
+    let view = cx.new(|cx| selection_fixture(&path.0, cx));
+    view.update(cx, |view, _| {
+        view.config.projects.first_mut().unwrap().ssh = Some(SshProject {
+            root_group: Some("remote-root".into()),
+            session_name: "remote".into(),
+            host: "fixture.invalid".into(),
+            // Fail locally before connecting if an unselected remote is scanned by mistake.
+            port: 0,
+            username: "user".into(),
+            private_key: None,
+            path: "/app".into(),
+        });
+        view.save_project_selection();
+    });
+    for _ in 0..3 {
+        view.update(cx, |view, cx| view.run_auto_check(cx));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert_eq!(
+                view.scanned_project_ids,
+                HashSet::from(["melog-backend".into()])
+            );
+            assert_eq!(view.selected_projects, HashSet::from([1]));
+            assert_eq!(view.config.projects.len(), 2);
+            assert_eq!(
+                view.config
+                    .projects
+                    .iter()
+                    .filter(|p| p.ssh.is_some())
+                    .count(),
+                1
+            );
+            assert!(
+                !view.operation.is_busy(),
+                "An empty local scan should finish without contacting registries"
+            );
+        });
+    }
 }
 
 #[test]

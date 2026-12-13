@@ -483,8 +483,8 @@ const TRANSLATIONS: &[(&str, &str)] = &[
         "Select projects to remove first",
     ),
     (
-        "자동 검사 대기: 활성화된 프로젝트가 없습니다",
-        "Automatic checks paused: no enabled projects",
+        "자동 검사 대기: 선택한 활성 프로젝트가 없습니다",
+        "Automatic checks paused: no selected enabled projects",
     ),
     (
         "자동 검사 완료: 확인할 의존성이 없습니다",
@@ -556,8 +556,8 @@ const TRANSLATIONS: &[(&str, &str)] = &[
         "Periodically check for library updates and OSV vulnerabilities.",
     ),
     (
-        "활성화된 모든 등록 프로젝트를 다시 스캔합니다. 자동 검사를 꺼도 Dependencies에서 수동으로 검사할 수 있습니다.",
-        "Rescan all enabled projects. Manual checks remain available in Libraries.",
+        "선택한 활성 프로젝트만 다시 스캔합니다. 자동 검사를 꺼도 Dependencies에서 수동으로 검사할 수 있습니다.",
+        "Rescan only selected enabled projects. Manual checks remain available in Libraries.",
     ),
     (
         "다른 드라이브나 마운트된 파일시스템으로 넘어가는 탐색을 제한합니다.",
