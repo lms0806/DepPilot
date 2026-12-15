@@ -100,6 +100,7 @@ impl DepPilotView {
                 .and_then(|n| n.to_str())
                 .unwrap_or("project")
                 .to_owned();
+            self.dependency_list_dirty = true;
             self.config.projects.push(RegisteredProject {
                 ssh: None,
                 id: new_project_id(),
@@ -135,6 +136,7 @@ impl DepPilotView {
         }
         self.selected_project = None;
         self.selected_projects.clear();
+        self.dependency_list_dirty = true;
         self.dependencies.clear();
         self.vulnerabilities.clear();
         self.request_failures.clear();
@@ -281,6 +283,7 @@ impl DepPilotView {
     }
 
     fn apply_dependency_scan(&mut self, rows: Vec<DependencyRow>, errors: &[String]) {
+        self.dependency_list_dirty = true;
         self.dependencies = rows;
         self.collapsed_dependency_projects = self
             .dependencies
@@ -336,6 +339,7 @@ impl DepPilotView {
         }
         self.dependencies
             .retain(|row| row.project_index != project_index);
+        self.dependency_list_dirty = true;
         self.dependencies.extend(rows);
         let project_id = self
             .config

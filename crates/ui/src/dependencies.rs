@@ -43,6 +43,7 @@ impl DepPilotView {
         cx.spawn(async move |view, cx| {
             let latest = task.await;
             let _ = view.update(cx, |this, cx| {
+                this.dependency_list_dirty = true;
                 this.dependencies = latest.dependencies.clone();
                 this.request_failures = latest.failures.clone();
                 this.status = i18n::text("최신 버전 조회 완료 · 보안 검사 진행 중...");
@@ -59,6 +60,7 @@ impl DepPilotView {
             result.failures.extend(latest.failures);
             result.checks.extend(latest.checks);
             let _ = view.update(cx, |this, cx| {
+                this.dependency_list_dirty = true;
                 this.dependencies = result.dependencies;
                 this.vulnerabilities = result.findings;
                 this.request_failures = result.failures;
@@ -85,6 +87,7 @@ impl DepPilotView {
         .detach();
     }
     pub(super) fn toggle_hide_up_to_date(&mut self) {
+        self.dependency_list_dirty = true;
         self.hide_up_to_date_dependencies = !self.hide_up_to_date_dependencies;
         if self.hide_up_to_date_dependencies {
             let hidden = self

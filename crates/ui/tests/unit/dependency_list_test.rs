@@ -129,6 +129,7 @@ fn collapse_filter_and_refresh_preserve_the_complete_data(cx: &mut TestAppContex
         assert_eq!(view.selected_dependencies.len(), 0);
         assert_eq!(view.dependency_list_rows.iter().filter(|item| matches!(item, DependencyListRow::Crate(_))).count(), 1);
         assert!(view.dependency_list_rows.iter().any(|item| matches!(item, DependencyListRow::Project { count: 100, summary, .. } if summary.major == 99)));
+        view.dependency_list_dirty = true;
         view.dependencies.clear();
     });
     draw(&mut visual);
@@ -248,4 +249,63 @@ fn toolbar_keeps_its_original_layout_when_rendered_as_a_list_item(cx: &mut TestA
             "toolbar at width {width}"
         );
     }
+}
+
+#[gpui::test]
+#[ignore = "manual release benchmark"]
+fn dependency_list_refresh_benchmark(cx: &mut TestAppContext) {
+    for count in [1_000, 10_000] {
+        let view = cx.new(|cx| fixture(count, cx));
+        view.update(cx, |view, _| {
+            for _ in 0..10 {
+                view.refresh_dependency_list();
+            }
+            for sample in 0..5 {
+                let start = std::time::Instant::now();
+                for _ in 0..100 {
+                    view.refresh_dependency_list();
+                    std::hint::black_box(&view.dependency_list_rows);
+                }
+                println!(
+                    "BENCH count={count} sample={sample} ns_per_refresh={}",
+                    start.elapsed().as_nanos() / 100
+                );
+            }
+        });
+    }
+}
+
+#[gpui::test]
+fn cached_rows_are_reused_until_inputs_change(cx: &mut TestAppContext) {
+    let view = cx.new(|cx| fixture(200, cx));
+    view.update(cx, |view, _| {
+        view.refresh_dependency_list();
+        assert!(!view.dependency_list_dirty);
+        let allocation = view.dependency_list_rows.as_ptr();
+        view.status = "unrelated status change".into();
+        view.refresh_dependency_list();
+        assert_eq!(allocation, view.dependency_list_rows.as_ptr());
+        assert_eq!(view.dependency_list_rows, view.dependency_rows());
+
+        view.toggle_hide_up_to_date();
+        assert!(view.dependency_list_dirty);
+        view.refresh_dependency_list();
+        assert!(!view.dependency_list_dirty);
+        assert_eq!(view.dependency_list_rows, view.dependency_rows());
+
+        view.dependencies[0].latest = Some("1.0.0".into());
+        view.dependency_list_dirty = true;
+        view.refresh_dependency_list();
+        assert!(
+            !view
+                .dependency_list_rows
+                .contains(&DependencyListRow::Dependency(0))
+        );
+        assert_eq!(view.dependency_list_rows, view.dependency_rows());
+
+        view.collapsed_dependency_projects.insert(1);
+        view.dependency_list_dirty = true;
+        view.refresh_dependency_list();
+        assert_eq!(view.dependency_list_rows, view.dependency_rows());
+    });
 }

@@ -217,6 +217,7 @@ impl DepPilotView {
                             }
                             let mut remote = source.clone();
                             remote.path = path.clone();
+                            this.dependency_list_dirty = true;
                             this.config.projects.push(RegisteredProject {
                                 ssh: Some(remote),
                                 id: new_project_id(),

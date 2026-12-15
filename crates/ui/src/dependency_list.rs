@@ -100,6 +100,11 @@ impl DepPilotView {
     }
 
     fn refresh_dependency_list(&mut self) {
+        // Controls may change height independently of the cached data rows.
+        self.dependency_list_state.remeasure_items(0..1);
+        if !self.dependency_list_dirty {
+            return;
+        }
         let items = self.dependency_rows();
         let old = &self.dependency_list_rows;
         let topology_changed =
@@ -127,6 +132,7 @@ impl DepPilotView {
             }
         }
         self.dependency_list_rows = items;
+        self.dependency_list_dirty = false;
         // Approval, errors, exact-version controls and language can change its height.
         self.dependency_list_state.remeasure_items(0..1);
     }
@@ -264,6 +270,7 @@ impl DepPilotView {
             )
             .child(badges)
             .on_click(cx.listener(move |this, _, _, cx| {
+                this.dependency_list_dirty = true;
                 if !this.collapsed_dependency_projects.remove(&project_index) {
                     this.collapsed_dependency_projects.insert(project_index);
                 }
