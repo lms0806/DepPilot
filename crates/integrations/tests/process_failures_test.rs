@@ -1,6 +1,7 @@
 use deppilot_integrations::validation::{ValidationCommand, run_command};
 use std::{
     env, fs,
+    process::exit,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -33,7 +34,7 @@ fn validation_subprocess_fixture() {
     fs::write("started", "started").unwrap();
     if mode == "forced-exit" {
         // Bypass Rust unwinding, as an externally terminated validation command would.
-        std::process::exit(37);
+        exit(37);
     }
     if mode == "both-pipes" {
         let stderr = thread::spawn(|| {

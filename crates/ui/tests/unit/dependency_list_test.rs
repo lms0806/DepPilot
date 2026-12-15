@@ -3,6 +3,7 @@ use deppilot_core::{Dependency, DependencyKind};
 use gpui::{
     ListOffset, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext, point, size,
 };
+use std::{hint::black_box, time::Instant};
 
 fn fixture(count: usize, cx: &mut Context<DepPilotView>) -> DepPilotView {
     let mut config = AppConfig::default();
@@ -261,10 +262,10 @@ fn dependency_list_refresh_benchmark(cx: &mut TestAppContext) {
                 view.refresh_dependency_list();
             }
             for sample in 0..5 {
-                let start = std::time::Instant::now();
+                let start = Instant::now();
                 for _ in 0..100 {
                     view.refresh_dependency_list();
-                    std::hint::black_box(&view.dependency_list_rows);
+                    black_box(&view.dependency_list_rows);
                 }
                 println!(
                     "BENCH count={count} sample={sample} ns_per_refresh={}",
