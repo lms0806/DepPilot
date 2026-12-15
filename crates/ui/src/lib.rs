@@ -12,7 +12,7 @@ use deppilot_services::{
     },
     scan,
     security::SecurityScanService,
-    update::{UpdateExecutor, UpdatePlanner},
+    update::{UpdateExecutor, UpdatePlanner, recover_pending_updates},
     update_target::UpdateTarget,
     validation::{ProjectValidationResult, ValidationRunner},
 };
@@ -84,6 +84,8 @@ fn project_root_key(project: &RegisteredProject) -> (bool, &str) {
 }
 
 pub struct DepPilotView {
+    close_prompt_pending: bool,
+    close_after_update: bool,
     page: Page,
     work: work_state::WorkState,
     config: AppConfig,
@@ -138,6 +140,12 @@ impl DepPilotView {
             Ok(c) => (c, "준비됨".into()),
             Err(e) => (AppConfig::default(), format!("설정 로드 실패: {e}")),
         };
+        let recovery = recover_pending_updates();
+        let status = if recovery.is_empty() {
+            status
+        } else {
+            format!("{status} · {}", recovery.join(" · "))
+        };
         Self::with_config(config, config_path, status, cx)
     }
 
@@ -168,6 +176,8 @@ impl DepPilotView {
             })
             .or_else(|| selected_projects.iter().copied().min());
         let mut view = Self {
+            close_prompt_pending: false,
+            close_after_update: false,
             page: Page::Dashboard,
             work: work_state::WorkState::default(),
             config,
@@ -397,7 +407,46 @@ pub fn open(cx: &mut App) {
         display_id: display.map(|display| display.id()),
         ..Default::default()
     };
-    cx.open_window(options, |_, cx| cx.new(DepPilotView::new))
+    cx.open_window(options, |window, cx| {
+        let view = cx.new(DepPilotView::new);
+        let weak = view.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            weak.update(cx, |view, cx| {
+                if !view.work.operation.is_updating() {
+                    return true;
+                }
+                if view.close_prompt_pending || view.close_after_update {
+                    return false;
+                }
+                view.close_prompt_pending = true;
+                let generation = view.work.operation.id();
+                let answer = window.prompt(
+                    gpui::PromptLevel::Warning,
+                    "업데이트 작업 중인데 종료하시겠습니까?",
+                    Some("예를 누르면 진행 중인 업데이트를 취소하고 파일 복원이 끝난 뒤 종료합니다. 이미 완료된 프로젝트는 유지됩니다."),
+                    &["아니요", "예"], cx,
+                );
+                cx.spawn(async move |view, cx| {
+                    let yes = answer.await.is_ok_and(|answer| answer == 1);
+                    let _ = view.update(cx, |view, cx| {
+                        view.close_prompt_pending = false;
+                        if yes {
+                            if view.work.operation.is_current(generation) {
+                                view.close_after_update = true;
+                                view.work.operation.request_cancel();
+                                view.status = "업데이트 취소 및 파일 복원 후 종료합니다...".into();
+                                cx.notify();
+                            } else if !view.work.operation.is_busy() {
+                                cx.quit();
+                            }
+                        }
+                    });
+                }).detach();
+                false
+            }).unwrap_or(true)
+        });
+        view
+    })
         .detach_and_log_err(cx);
     cx.activate(true);
 }

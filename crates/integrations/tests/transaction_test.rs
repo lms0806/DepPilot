@@ -1,5 +1,5 @@
 use deppilot_integrations::transaction;
-use std::{error::Error, fs, slice};
+use std::{error::Error, fs, panic::catch_unwind, slice};
 
 #[test]
 fn restores_all_files_and_removes_new_lock_on_validation_failure() -> Result<(), Box<dyn Error>> {
@@ -105,4 +105,42 @@ fn new_directory_instead_of_lockfile_is_reported_as_rollback_failure() {
     });
     assert!(result.unwrap_err().contains("복원 실패"));
     assert!(lock.is_dir());
+}
+
+#[test]
+fn interrupted_operation_can_be_recovered_without_losing_current_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let manifest = dir.path().join("package.json");
+    let lock = dir.path().join("package-lock.json");
+    fs::write(&manifest, b"original\r\n").unwrap();
+    let interrupted = catch_unwind(|| {
+        let _: Result<(), String> = transaction::run(&[manifest.clone(), lock.clone()], || {
+            fs::write(&manifest, "interrupted").unwrap();
+            fs::write(&lock, "new lock").unwrap();
+            panic!("simulate abrupt interruption");
+        });
+    });
+    assert!(interrupted.is_err());
+    let journal = dir.path().join(".deppilot-update-recovery.json");
+    assert!(journal.exists());
+    let mut ran = false;
+    assert!(
+        transaction::run(slice::from_ref(&manifest), || {
+            ran = true;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert!(!ran);
+    fs::write(&manifest, "user edit after interruption").unwrap();
+    transaction::recover(&journal).unwrap();
+    assert_eq!(fs::read(&manifest).unwrap(), b"original\r\n");
+    assert!(!lock.exists());
+    assert!(!journal.exists());
+    let preserved = fs::read_to_string(journal.with_extension("before-recovery.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&preserved).unwrap();
+    assert_eq!(
+        value[0]["contents"],
+        serde_json::json!(b"user edit after interruption".to_vec())
+    );
 }

@@ -136,6 +136,9 @@ impl UpdatePlanner {
 
 /// Runs the whole project transaction, including validation, outside the UI.
 pub struct UpdateExecutor;
+pub fn recover_pending_updates() -> Vec<String> {
+    transaction::recover_pending()
+}
 impl UpdateExecutor {
     pub fn execute(
         plan: &ProjectUpgradePlan,

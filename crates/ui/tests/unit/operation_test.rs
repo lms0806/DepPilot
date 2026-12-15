@@ -97,3 +97,19 @@ fn dropping_controller_requests_worker_cancellation() {
     drop(controller);
     assert!(token.load(Ordering::Relaxed));
 }
+
+#[test]
+fn closing_update_requests_cancel_but_waits_until_worker_finishes() {
+    let mut controller = OperationController::default();
+    assert!(!controller.is_updating());
+    assert!(controller.start(OperationKind::Update));
+    assert!(controller.is_updating());
+    let cancel = controller.cancel_token().unwrap();
+    assert!(controller.request_cancel());
+    assert!(cancel.load(Ordering::Relaxed));
+    assert!(controller.is_busy());
+    assert!(controller.is_updating());
+    controller.finish();
+    assert!(!controller.is_updating());
+    assert!(!controller.is_busy());
+}

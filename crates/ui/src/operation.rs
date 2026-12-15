@@ -40,6 +40,15 @@ pub(super) struct OperationController {
 }
 
 impl OperationController {
+    pub fn is_updating(&self) -> bool {
+        matches!(
+            self.state,
+            OperationState::Running {
+                kind: OperationKind::Update,
+                ..
+            }
+        )
+    }
     pub fn is_busy(&self) -> bool {
         matches!(self.state, OperationState::Running { .. })
     }

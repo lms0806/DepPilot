@@ -6,6 +6,8 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+directories.workspace = true
+uuid.workspace = true
 deppilot-core = { path = "../core" }
 async-trait.workspace = true
 reqwest.workspace = true

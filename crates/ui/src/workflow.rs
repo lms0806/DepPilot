@@ -178,6 +178,16 @@ impl DepPilotView {
             let _ = view.update(cx, |this, cx| {
                 this.work.operation.finish();
                 this.work.upgrade_errors = errors;
+                if this.close_after_update {
+                    this.close_after_update = false;
+                    let rollback_failed = this.work.upgrade_errors.iter().any(|error| {
+                        !error.contains("manifest/lock 파일을 업데이트 전 상태로 복원했습니다")
+                            && !error.contains("Remote manifests and lockfiles restored")
+                    });
+                    if !rollback_failed {
+                        cx.quit();
+                    }
+                }
                 this.work.validation_results = validation_results;
                 this.status = format!(
                     "업데이트·검증 완료: 성공 {}개, 실패 {}개{}",
