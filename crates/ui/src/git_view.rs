@@ -37,7 +37,7 @@ fn refreshed_selection(
 
 impl DepPilotView {
     fn can_push(&self) -> bool {
-        !self.operation.is_busy()
+        !self.work.operation.is_busy()
             && self
                 .git_status
                 .as_ref()
@@ -53,7 +53,7 @@ impl DepPilotView {
         } else {
             &self.git_unstaged_files
         };
-        let enabled = !self.operation.is_busy() && !files.is_empty();
+        let enabled = !self.work.operation.is_busy() && !files.is_empty();
         div()
             .id(if staged {
                 "git-unstage-all"
@@ -81,7 +81,7 @@ impl DepPilotView {
                 } else {
                     &this.git_unstaged_files
                 };
-                if !this.operation.is_busy() && !files.is_empty() {
+                if !this.work.operation.is_busy() && !files.is_empty() {
                     this.start_git_operation(
                         if staged {
                             GitOperation::UnstageAll
@@ -94,7 +94,7 @@ impl DepPilotView {
             }))
     }
     fn request_git_discard(&mut self, path: String, cx: &mut Context<Self>) {
-        if self.operation.is_busy() {
+        if self.work.operation.is_busy() {
             return;
         }
         if let Some(project) = self
@@ -127,8 +127,8 @@ impl DepPilotView {
             .child(format!("{} · {}{path}",project.name,if project.ssh.is_some(){"SSH · "}else{""}))
             .child(i18n::text(if untracked {"새 파일이 삭제됩니다. 이 작업은 취소할 수 없습니다."}else{"스테이징하지 않은 변경 사항이 삭제됩니다. 스테이징된 내용은 유지됩니다. 이 작업은 취소할 수 없습니다."}))
             .child(div().flex().gap_2()
-                .child(Self::button_enabled("되돌리기", !self.operation.is_busy()).bg(rgb(0xb91c1c)).on_click(cx.listener(|this,_,_,cx| {
-                    if this.operation.is_busy(){return;}
+                .child(Self::button_enabled("되돌리기", !self.work.operation.is_busy()).bg(rgb(0xb91c1c)).on_click(cx.listener(|this,_,_,cx| {
+                    if this.work.operation.is_busy(){return;}
                     if let Some((id,path))=this.pending_git_discard.take()
                         && this.selected_project.and_then(|index|this.config.projects.get(index)).is_some_and(|project|project.id==id) {
                         this.start_git_operation(GitOperation::Discard(path),cx);
@@ -139,7 +139,7 @@ impl DepPilotView {
         card
     }
     fn git_commit_card(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let can_commit = !self.operation.is_busy() && !self.git_staged_files.is_empty();
+        let can_commit = !self.work.operation.is_busy() && !self.git_staged_files.is_empty();
         div()
             .p_4()
             .rounded_lg()
@@ -175,7 +175,9 @@ impl DepPilotView {
                         Self::button_enabled("Commit", can_commit)
                             .bg(rgb(if can_commit { 0x2563eb } else { 0x334155 }))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if !this.operation.is_busy() && !this.git_staged_files.is_empty() {
+                                if !this.work.operation.is_busy()
+                                    && !this.git_staged_files.is_empty()
+                                {
                                     this.execute_commit(cx);
                                 }
                             })),
@@ -213,11 +215,13 @@ impl DepPilotView {
                     .bg(rgb(if selected { 0x1e3a5f } else { 0x111827 }))
                     .border_1()
                     .border_color(rgb(if selected { 0x60a5fa } else { 0x334155 }))
-                    .when(!self.operation.is_busy(), |control| {
+                    .when(!self.work.operation.is_busy(), |control| {
                         control.cursor_pointer()
                     })
-                    .when(self.operation.is_busy(), |control| control.cursor_default())
-                    .when(!self.operation.is_busy(), |control| {
+                    .when(self.work.operation.is_busy(), |control| {
+                        control.cursor_default()
+                    })
+                    .when(!self.work.operation.is_busy(), |control| {
                         control.hover(|style| style.bg(rgb(0x334155)))
                     })
                     .child(format!(
@@ -226,7 +230,7 @@ impl DepPilotView {
                         if project.ssh.is_some() { "SSH · " } else { "" }
                     ))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.operation.is_busy() {
+                        if this.work.operation.is_busy() {
                             return;
                         }
                         this.selected_project = Some(index);
@@ -291,7 +295,7 @@ impl DepPilotView {
     }
 
     fn start_git_operation(&mut self, operation: GitOperation, cx: &mut Context<Self>) {
-        if self.operation.is_busy() {
+        if self.work.operation.is_busy() {
             return;
         }
         if matches!(operation, GitOperation::Push) && !self.can_push() {
@@ -398,7 +402,7 @@ impl DepPilotView {
         cx.spawn(async move |view, cx| {
             let (project, committed, outcome) = task.await;
             let _ = view.update(cx, |this, cx| {
-                this.operation.finish();
+                this.work.operation.finish();
                 let current = this
                     .selected_project
                     .and_then(|index| this.config.projects.get(index));
@@ -477,12 +481,14 @@ impl DepPilotView {
                     .px_3()
                     .py_2()
                     .rounded_md()
-                    .when(!self.operation.is_busy(), |control| {
+                    .when(!self.work.operation.is_busy(), |control| {
                         control.cursor_pointer()
                     })
-                    .when(self.operation.is_busy(), |control| control.cursor_default())
+                    .when(self.work.operation.is_busy(), |control| {
+                        control.cursor_default()
+                    })
                     .when(selected, |style| style.bg(rgb(0x1e3a5f)))
-                    .when(!self.operation.is_busy(), |control| {
+                    .when(!self.work.operation.is_busy(), |control| {
                         control.hover(|style| style.bg(rgb(0x1e293b)))
                     })
                     .child(
@@ -516,7 +522,7 @@ impl DepPilotView {
                                         .rounded_md()
                                         .bg(rgb(0x334155))
                                         .text_color(rgb(0xfca5a5))
-                                        .when(!self.operation.is_busy(), |control| {
+                                        .when(!self.work.operation.is_busy(), |control| {
                                             control.hover(|style| style.bg(rgb(0x7f1d1d)))
                                         })
                                         .child("↶")
@@ -544,7 +550,7 @@ impl DepPilotView {
                                     .items_center()
                                     .justify_center()
                                     .bg(rgb(0x334155))
-                                    .when(!self.operation.is_busy(), |control| {
+                                    .when(!self.work.operation.is_busy(), |control| {
                                         control.hover(|style| style.bg(rgb(0x475569)))
                                     })
                                     .text_color(rgb(0xffffff))
@@ -616,7 +622,7 @@ impl DepPilotView {
                                     })),
                             )
                             .child(
-                                Self::button_enabled("새로고침", !self.operation.is_busy())
+                                Self::button_enabled("새로고침", !self.work.operation.is_busy())
                                     .on_click(cx.listener(|this, _, _, cx| {
                                         this.load_git_changes(cx);
                                         cx.notify();

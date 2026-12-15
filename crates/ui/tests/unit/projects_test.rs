@@ -71,7 +71,7 @@ fn empty_scan_selection_stays_empty_while_git_target_can_be_restored(cx: &mut Te
             "Automatic scan must not change an explicitly empty selection"
         );
         assert!(
-            !view.operation.is_busy(),
+            !view.work.operation.is_busy(),
             "An empty selection must not start an automatic scan"
         );
         assert_eq!(view.selected_project, Some(0));
@@ -130,7 +130,7 @@ fn automatic_checks_do_not_bring_unselected_ssh_projects_back_into_scan_results(
                 1
             );
             assert!(
-                !view.operation.is_busy(),
+                !view.work.operation.is_busy(),
                 "An empty local scan should finish without contacting registries"
             );
         });

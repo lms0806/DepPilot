@@ -4,7 +4,7 @@ use deppilot_services::remote_validation;
 impl DepPilotView {
     /// All project mutations must be serialized with background operations.
     fn block_project_changes(&mut self) -> bool {
-        if !self.operation.is_busy() {
+        if !self.work.operation.is_busy() {
             return false;
         }
         self.status = "작업 진행 중에는 프로젝트 등록·삭제·선택·Scan을 변경할 수 없습니다".into();
@@ -59,7 +59,7 @@ impl DepPilotView {
                 });
                 let reports = task.await;
                 let _ = view.update(cx, |this, cx| {
-                    this.operation.finish();
+                    this.work.operation.finish();
                     let mut added: usize = 0;
                     this.scan_warnings.clear();
                     for (path, report) in reports {
@@ -151,9 +151,9 @@ impl DepPilotView {
         self.selected_dependencies.clear();
         self.collapsed_dependency_projects.clear();
         self.collapsed_security_projects.clear();
-        self.validation_results.clear();
+        self.work.validation_results.clear();
         self.collapsed_validation_projects.clear();
-        self.operation.dismiss_confirmation();
+        self.work.operation.dismiss_confirmation();
         self.save();
         self.status = format!("프로젝트 {removed_count}개 등록을 삭제했습니다 (폴더는 유지됨)");
     }
@@ -266,7 +266,7 @@ impl DepPilotView {
             let _ = view.update(cx, |this, cx| {
                 this.apply_dependency_scan(rows, &errors);
                 this.scanned_project_ids = scanned_ids;
-                this.operation.finish();
+                this.work.operation.finish();
                 if check_network {
                     if this.dependencies.is_empty() {
                         if errors.is_empty() {
@@ -291,7 +291,7 @@ impl DepPilotView {
             .map(|row| row.project_index)
             .collect();
         self.selected_dependencies.clear();
-        self.operation.dismiss_confirmation();
+        self.work.operation.dismiss_confirmation();
         self.vulnerabilities.clear();
         self.request_failures.clear();
         self.scan_checks.clear();
@@ -357,7 +357,7 @@ impl DepPilotView {
                 .retain(|check| check.project_id != project_id);
         }
         self.collapsed_dependency_projects.insert(project_index);
-        self.operation.dismiss_confirmation();
+        self.work.operation.dismiss_confirmation();
         if self.selected_project == Some(project_index) {
             self.git_status = None;
             self.git_diff.clear();
@@ -372,7 +372,7 @@ impl DepPilotView {
         };
     }
     pub(super) fn validate_selected_projects(&mut self, cx: &mut Context<Self>) {
-        if self.operation.is_busy() {
+        if self.work.operation.is_busy() {
             return;
         }
         let mut indices = self.selected_projects.iter().copied().collect::<Vec<_>>();
@@ -392,14 +392,14 @@ impl DepPilotView {
         projects: Vec<RegisteredProject>,
         cx: &mut Context<Self>,
     ) {
-        if self.operation.is_busy() {
+        if self.work.operation.is_busy() {
             return;
         }
         if !self.start_operation(OperationKind::Validation) {
             return;
         }
         self.status = format!("선택한 프로젝트 {}개의 검증을 실행 중...", projects.len());
-        let Some(cancel) = self.operation.cancel_token() else {
+        let Some(cancel) = self.work.operation.cancel_token() else {
             return;
         };
         let executor = cx.background_executor().clone();
@@ -440,8 +440,8 @@ impl DepPilotView {
                     .iter()
                     .map(|result| result.project_path.clone())
                     .collect();
-                this.validation_results = results;
-                this.operation.finish();
+                this.work.validation_results = results;
+                this.work.operation.finish();
                 this.status = if was_cancelled {
                     "프로젝트 검증을 중단했습니다".into()
                 } else {
@@ -462,7 +462,7 @@ impl DepPilotView {
         receiver: Receiver<String>,
         cx: &mut Context<Self>,
     ) {
-        let operation_id = self.operation.id();
+        let operation_id = self.work.operation.id();
         cx.spawn(async move |view, cx| {
             loop {
                 let mut latest = None;
@@ -475,11 +475,11 @@ impl DepPilotView {
                 }
                 if let Some(command_label) = latest {
                     let _ = view.update(cx, |this, cx| {
-                        if !this.operation.is_current(operation_id) {
+                        if !this.work.operation.is_current(operation_id) {
                             return;
                         }
                         this.status = format!("검증 실행 중: {project_name} · {command_label}");
-                        this.operation.set_progress(
+                        this.work.operation.set_progress(
                             operation_id,
                             ValidationProgress {
                                 project_name: project_name.clone(),
@@ -497,7 +497,7 @@ impl DepPilotView {
         .detach();
     }
     pub(super) fn cancel_validation(&mut self) {
-        if !self.operation.request_cancel() {
+        if !self.work.operation.request_cancel() {
             return;
         }
         self.status = "현재 검증 프로세스에 중단을 요청했습니다".into();
@@ -560,10 +560,12 @@ impl DepPilotView {
                     } else {
                         rgb(0x1e293b)
                     })
-                    .when(!self.operation.is_busy(), |control| {
+                    .when(!self.work.operation.is_busy(), |control| {
                         control.cursor_pointer()
                     })
-                    .when(self.operation.is_busy(), |control| control.cursor_default())
+                    .when(self.work.operation.is_busy(), |control| {
+                        control.cursor_default()
+                    })
                     .child(i18n::text(format!(
                         "{} {}",
                         if selected { "☑" } else { "☐" },
@@ -702,7 +704,7 @@ impl DepPilotView {
         let all_selected = !local_indices.is_empty() && selected_count == local_indices.len();
         let list = self.project_list(cx);
         let mut validation_results = div().flex().flex_col().gap_3();
-        for (project_index, project) in self.validation_results.iter().enumerate() {
+        for (project_index, project) in self.work.validation_results.iter().enumerate() {
             validation_results =
                 validation_results.child(self.validation_result_card(project_index, project, cx));
         }
@@ -728,7 +730,7 @@ impl DepPilotView {
                                     "전체 선택 해제"
                                 } else {
                                     "모든 프로젝트 선택"
-                                },!self.operation.is_busy() && !self.config.projects.is_empty())
+                                },!self.work.operation.is_busy() && !self.config.projects.is_empty())
                                 .on_click(cx.listener(
                                     |this, _, _, cx| {
                                         this.toggle_all_projects();
@@ -737,10 +739,10 @@ impl DepPilotView {
                                 )),
                             )
                             .child(
-                                Self::button_enabled("+ 폴더 등록", !self.operation.is_busy()).on_click(cx.listener(Self::add_folder)),
+                                Self::button_enabled("+ 폴더 등록", !self.work.operation.is_busy()).on_click(cx.listener(Self::add_folder)),
                             )
                             .child(
-                                Self::button_enabled("선택 등록 삭제",!self.operation.is_busy() && !self.selected_projects.is_empty())
+                                Self::button_enabled("선택 등록 삭제",!self.work.operation.is_busy() && !self.selected_projects.is_empty())
                                     .id("remove-project")
                                     .text_color(rgb(0xfca5a5))
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -750,7 +752,7 @@ impl DepPilotView {
                             ),
                     ),
             )
-            .when(self.operation.is_busy(), |content| {
+            .when(self.work.operation.is_busy(), |content| {
                 content.child(
                     div().text_sm().text_color(rgb(0xfbbf24)).child(i18n::text("작업 완료 또는 중단 처리 후 프로젝트 등록·삭제·선택·Scan을 변경할 수 있습니다.")),
                 )
@@ -775,20 +777,20 @@ impl DepPilotView {
                 div()
                     .flex()
                     .gap_2()
-                    .child(Self::button_enabled("선택 프로젝트 Scan", !self.operation.is_busy() && !self.selected_projects.is_empty()).on_click(cx.listener(
+                    .child(Self::button_enabled("선택 프로젝트 Scan", !self.work.operation.is_busy() && !self.selected_projects.is_empty()).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.scan_selected(cx);
                             cx.notify();
                         },
                     )))
                     .child(
-                        Self::button_enabled(if self.operation.can_cancel() {
+                        Self::button_enabled(if self.work.operation.can_cancel() {
                             "검증 실행 중..."
-                        } else if self.operation.is_busy() {
+                        } else if self.work.operation.is_busy() {
                             "작업 진행중..."
                         } else {
                             "선택 프로젝트 검증"
-                        },!self.operation.is_busy() && !self.selected_projects.is_empty())
+                        },!self.work.operation.is_busy() && !self.selected_projects.is_empty())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.validate_selected_projects(cx);
                             cx.notify();
@@ -796,10 +798,10 @@ impl DepPilotView {
                     ),
             )
             .when(
-                self.operation.progress().is_some() || !self.validation_results.is_empty(),
+                self.work.operation.progress().is_some() || !self.work.validation_results.is_empty(),
                 |content| content.child(div().text_2xl().child(i18n::text("검증 결과"))),
             )
-            .when_some(self.operation.progress().cloned(), |content, progress| {
+            .when_some(self.work.operation.progress().cloned(), |content, progress| {
                 content.child(
                     div()
                         .p_3()
@@ -829,7 +831,7 @@ impl DepPilotView {
                         ),
                 )
             })
-            .when(!self.validation_results.is_empty(), |content| {
+            .when(!self.work.validation_results.is_empty(), |content| {
                 content.child(validation_results)
             })
     }

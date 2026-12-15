@@ -310,12 +310,14 @@ impl DepPilotView {
             .bg(rgb(if selected { 0x1e3a5f } else { 0x111827 }))
             .border_b_1()
             .border_color(rgb(0x334155))
-            .when(!self.operation.is_busy(), |control| {
+            .when(!self.work.operation.is_busy(), |control| {
                 control
                     .cursor_pointer()
                     .hover(|style| style.bg(rgb(0x1e293b)))
             })
-            .when(self.operation.is_busy(), |control| control.cursor_default())
+            .when(self.work.operation.is_busy(), |control| {
+                control.cursor_default()
+            })
             .child(
                 div()
                     .flex()
@@ -339,13 +341,13 @@ impl DepPilotView {
             )
             .child(versions)
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this.operation.is_busy() {
+                if this.work.operation.is_busy() {
                     return;
                 }
                 if !this.selected_dependencies.remove(&key) {
                     this.selected_dependencies.insert(key.clone());
                 }
-                this.operation.dismiss_confirmation();
+                this.work.operation.dismiss_confirmation();
                 cx.notify();
             }))
     }

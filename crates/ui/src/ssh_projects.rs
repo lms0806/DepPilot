@@ -15,7 +15,7 @@ impl DepPilotView {
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
-                this.operation.finish();
+                this.work.operation.finish();
                 match result {
                     Ok(listing) => {
                         this.ssh_path_input
@@ -58,11 +58,13 @@ impl DepPilotView {
                     .id(("ssh-directory", index))
                     .p_2()
                     .rounded_md()
-                    .when(!self.operation.is_busy(), |control| {
+                    .when(!self.work.operation.is_busy(), |control| {
                         control.cursor_pointer()
                     })
-                    .when(self.operation.is_busy(), |control| control.cursor_default())
-                    .when(!self.operation.is_busy(), |control| {
+                    .when(self.work.operation.is_busy(), |control| {
+                        control.cursor_default()
+                    })
+                    .when(!self.work.operation.is_busy(), |control| {
                         control.hover(|style| style.bg(rgb(0x334155)))
                     })
                     .child(format!("▸ {name}/"))
@@ -97,7 +99,7 @@ impl DepPilotView {
                     .gap_2()
                     .items_center()
                     .child(
-                        Self::button_enabled("상위 폴더", !self.operation.is_busy()).on_click(
+                        Self::button_enabled("상위 폴더", !self.work.operation.is_busy()).on_click(
                             cx.listener(move |this, _, _, cx| {
                                 this.browse_ssh(parent_source.clone(), Some(parent.clone()), cx)
                             }),
@@ -105,7 +107,7 @@ impl DepPilotView {
                     )
                     .child(div().flex_1().min_w_0().child(self.ssh_path_input.clone()))
                     .child(
-                        Self::button_enabled("이동", !self.operation.is_busy()).on_click(
+                        Self::button_enabled("이동", !self.work.operation.is_busy()).on_click(
                             cx.listener(|this, _, _, cx| {
                                 if let Some(source) = &this.ssh_connected {
                                     let path =
@@ -122,7 +124,7 @@ impl DepPilotView {
                         ),
                     )
                     .child(
-                        Self::button_enabled("현재 폴더 등록", !self.operation.is_busy())
+                        Self::button_enabled("현재 폴더 등록", !self.work.operation.is_busy())
                             .on_click(cx.listener(|this, _, _, cx| this.register_ssh_folder(cx))),
                     ),
             )
@@ -153,21 +155,21 @@ impl DepPilotView {
                     ),
             )
             .child(
-                Self::button_enabled("연결 해제", !self.operation.is_busy()).on_click(cx.listener(
-                    |this, _, _, cx| {
-                        if this.operation.is_busy() {
+                Self::button_enabled("연결 해제", !self.work.operation.is_busy()).on_click(
+                    cx.listener(|this, _, _, cx| {
+                        if this.work.operation.is_busy() {
                             return;
                         }
                         this.ssh_connected = None;
                         this.ssh_browser = None;
                         cx.notify();
-                    },
-                )),
+                    }),
+                ),
             )
     }
 
     fn register_ssh_folder(&mut self, cx: &mut Context<Self>) {
-        if self.operation.is_busy() {
+        if self.work.operation.is_busy() {
             return;
         }
         let (Some(mut source), Some(listing)) = (self.ssh_connected.clone(), &self.ssh_browser)
@@ -190,7 +192,7 @@ impl DepPilotView {
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
-                this.operation.finish();
+                this.work.operation.finish();
                 match result {
                     Ok(paths) => {
                         let root_label = format!(
@@ -267,10 +269,12 @@ impl DepPilotView {
                             .p_3()
                             .rounded_md()
                             .bg(rgb(0x1e293b))
-                            .when(!self.operation.is_busy(), |control| {
+                            .when(!self.work.operation.is_busy(), |control| {
                                 control.cursor_pointer()
                             })
-                            .when(self.operation.is_busy(), |control| control.cursor_default())
+                            .when(self.work.operation.is_busy(), |control| {
+                                control.cursor_default()
+                            })
                             .child(format!(
                                 "{} · {}@{}:{}",
                                 source.session_name, source.username, source.host, source.port
@@ -304,8 +308,8 @@ impl DepPilotView {
                         }
                     }).detach();
                 }))))
-            .child(Self::button_enabled("세션 연결", !self.operation.is_busy()).on_click(cx.listener(|this, _, _, cx| {
-                if this.operation.is_busy() { return; }
+            .child(Self::button_enabled("세션 연결", !self.work.operation.is_busy()).on_click(cx.listener(|this, _, _, cx| {
+                if this.work.operation.is_busy() { return; }
                 let port_text = this.ssh_port_input.read(cx).text().trim();
                 let port = if port_text.is_empty() { Ok(22) } else { port_text.parse::<u16>() };
                 let Ok(port) = port else { this.status = "SSH port must be between 1 and 65535.".into(); cx.notify(); return; };

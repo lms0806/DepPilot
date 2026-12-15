@@ -69,7 +69,7 @@ impl DepPilotView {
                 .filter(|finding| finding.vulnerability.severity == severity)
                 .count()
         };
-        let guidance = if self.operation.is_busy() {
+        let guidance = if self.work.operation.is_busy() {
             self.status.clone()
         } else if self.security_checked {
             format!(
@@ -98,7 +98,7 @@ impl DepPilotView {
             .last_scan_unix_seconds
             .map(format_unix_timestamp)
             .unwrap_or_else(|| "아직 검사하지 않음".into());
-        let inspection_state = if self.operation.is_busy() {
+        let inspection_state = if self.work.operation.is_busy() {
             "검사 진행 중"
         } else if self.security_checked {
             if incomplete_checks {

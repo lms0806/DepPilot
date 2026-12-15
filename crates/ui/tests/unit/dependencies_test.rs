@@ -19,25 +19,25 @@ fn new_work_clears_previous_update_errors_but_rejected_work_keeps_them(cx: &mut 
             OperationKind::Update,
             OperationKind::UpdatePlanning,
         ] {
-            view.upgrade_errors = vec!["Previous update failed".into()];
+            view.work.upgrade_errors = vec!["Previous update failed".into()];
             assert!(view.start_operation(kind), "New operation must start");
             assert!(
-                view.upgrade_errors.is_empty(),
+                view.work.upgrade_errors.is_empty(),
                 "Old update errors must be cleared for {kind:?}"
             );
-            view.upgrade_errors = vec!["Current failure message".into()];
+            view.work.upgrade_errors = vec!["Current failure message".into()];
             assert!(
                 !view.start_operation(OperationKind::Git),
                 "Concurrent work must be rejected"
             );
             assert_eq!(
-                view.upgrade_errors,
+                view.work.upgrade_errors,
                 vec!["Current failure message"],
                 "Rejected work must not dismiss current errors"
             );
-            view.operation.finish();
+            view.work.operation.finish();
             assert_eq!(
-                view.upgrade_errors,
+                view.work.upgrade_errors,
                 vec!["Current failure message"],
                 "Completion must keep its errors visible until dismissed or new work begins"
             );

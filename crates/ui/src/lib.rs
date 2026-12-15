@@ -33,7 +33,9 @@ use std::{
 };
 
 mod operation;
-use operation::{OperationController, OperationKind, ValidationProgress};
+mod work_state;
+mod workflow;
+use operation::{OperationKind, ValidationProgress};
 
 mod commit_input;
 mod dashboard;
@@ -83,6 +85,7 @@ fn project_root_key(project: &RegisteredProject) -> (bool, &str) {
 
 pub struct DepPilotView {
     page: Page,
+    work: work_state::WorkState,
     config: AppConfig,
     config_path: PathBuf,
     selected_project: Option<usize>,
@@ -113,12 +116,9 @@ pub struct DepPilotView {
     pending_git_discard: Option<(String, String)>,
     status: String,
     scan_warnings: Vec<deppilot_core::ScanWarning>,
-    operation: OperationController,
     selected_dependencies: HashSet<DependencyIdentity>,
     update_target: UpdateTarget,
     target_version_input: Entity<CommitInput>,
-    prepared_upgrade_plans: Vec<ProjectUpgradePlan>,
-    prepared_exact_version: String,
     collapsed_dependency_projects: HashSet<usize>,
     collapsed_security_projects: HashSet<String>,
     expanded_vulnerabilities: HashSet<String>,
@@ -127,10 +127,7 @@ pub struct DepPilotView {
     security_text_dragging: bool,
     security_text_focus: gpui::FocusHandle,
     hide_up_to_date_dependencies: bool,
-    upgrade_errors: Vec<String>,
     commit_input: Entity<CommitInput>,
-    auto_check_generation: u64,
-    validation_results: Vec<ProjectValidationResult>,
     collapsed_validation_projects: HashSet<PathBuf>,
 }
 
@@ -172,6 +169,7 @@ impl DepPilotView {
             .or_else(|| selected_projects.iter().copied().min());
         let mut view = Self {
             page: Page::Dashboard,
+            work: work_state::WorkState::default(),
             config,
             config_path,
             selected_project,
@@ -203,13 +201,10 @@ impl DepPilotView {
             pending_git_discard: None,
             status,
             scan_warnings: Vec::new(),
-            operation: OperationController::default(),
             selected_dependencies: HashSet::new(),
             update_target: UpdateTarget::default(),
             target_version_input: cx
                 .new(|cx| CommitInput::with_placeholder("목표 버전 (예: 1.2.3)", cx)),
-            prepared_upgrade_plans: Vec::new(),
-            prepared_exact_version: String::new(),
             collapsed_dependency_projects: HashSet::new(),
             collapsed_security_projects: HashSet::new(),
             expanded_vulnerabilities: HashSet::new(),
@@ -218,10 +213,7 @@ impl DepPilotView {
             security_text_dragging: false,
             security_text_focus: cx.focus_handle(),
             hide_up_to_date_dependencies: false,
-            upgrade_errors: Vec::new(),
             commit_input: cx.new(CommitInput::new),
-            auto_check_generation: 0,
-            validation_results: Vec::new(),
             collapsed_validation_projects: HashSet::new(),
         };
         if !view.selected_projects.is_empty() {
@@ -264,51 +256,14 @@ impl DepPilotView {
         })
         .detach();
     }
-    fn track_task_progress(&self, receiver: Receiver<String>, cx: &mut Context<Self>) {
-        let operation_id = self.operation.id();
-        cx.spawn(async move |view, cx| {
-            loop {
-                let mut latest = None;
-                loop {
-                    match receiver.try_recv() {
-                        Ok(label) => latest = Some(label),
-                        Err(TryRecvError::Empty) => break,
-                        Err(TryRecvError::Disconnected) => return,
-                    }
-                }
-                if let Some(label) = latest
-                    && view
-                        .update(cx, |this, cx| {
-                            if this.operation.is_current(operation_id) {
-                                this.status = label;
-                                cx.notify();
-                            }
-                        })
-                        .is_err()
-                {
-                    return;
-                }
-                cx.background_executor()
-                    .timer(Duration::from_millis(100))
-                    .await;
-            }
-        })
-        .detach();
-    }
+
     fn save(&mut self) {
         self.status = match self.config.save(&self.config_path) {
             Ok(()) => "설정을 저장했습니다".into(),
             Err(e) => format!("설정 저장 실패: {e}"),
         };
     }
-    fn start_operation(&mut self, kind: OperationKind) -> bool {
-        if !self.operation.start(kind) {
-            return false;
-        }
-        // Error banners belong to the completed update, not subsequent work.
-        self.upgrade_errors.clear();
-        true
-    }
+
     fn save_project_selection(&mut self) {
         self.git_status = None;
         self.git_diff.clear();
@@ -332,65 +287,6 @@ impl DepPilotView {
         if let Err(error) = self.config.save(&self.config_path) {
             self.status = format!("선택 상태 저장 실패: {error}");
         }
-    }
-    fn restart_auto_check(&mut self, cx: &mut Context<Self>) {
-        self.auto_check_generation = self.auto_check_generation.wrapping_add(1);
-        if !self.config.settings.auto_scan {
-            return;
-        }
-        let generation = self.auto_check_generation;
-        let interval = Duration::from_secs(self.config.settings.scan_interval_seconds.max(1));
-        let timer = cx.background_executor().timer(interval);
-        cx.spawn(async move |view, cx| {
-            timer.await;
-            let _ = view.update(cx, |this, cx| {
-                if this.auto_check_generation != generation || !this.config.settings.auto_scan {
-                    return;
-                }
-                if !this.operation.is_busy() {
-                    this.run_auto_check(cx);
-                }
-                this.restart_auto_check(cx);
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-    fn run_auto_check(&mut self, cx: &mut Context<Self>) {
-        if self.operation.is_busy() {
-            return;
-        }
-        let indices = self
-            .config
-            .projects
-            .iter()
-            .enumerate()
-            .filter_map(|(index, project)| {
-                (project.enabled && self.selected_projects.contains(&index)).then_some(index)
-            })
-            .collect::<Vec<_>>();
-        if indices.is_empty() {
-            self.status = "자동 검사 대기: 선택한 활성 프로젝트가 없습니다".into();
-            return;
-        }
-        self.start_dependency_scan_for(indices, true, cx);
-    }
-    fn set_auto_check_interval(&mut self, seconds: u64, cx: &mut Context<Self>) {
-        self.config.settings.auto_scan = true;
-        self.config.settings.scan_interval_seconds = seconds;
-        self.config.settings.scan_interval_minutes = seconds / 60;
-        self.save();
-        self.status = format!(
-            "자동 검사 간격을 {}로 설정했습니다",
-            interval_label(seconds)
-        );
-        self.restart_auto_check(cx);
-    }
-    fn disable_auto_check(&mut self, cx: &mut Context<Self>) {
-        self.config.settings.auto_scan = false;
-        self.save();
-        self.status = "자동 검사를 껐습니다".into();
-        self.restart_auto_check(cx);
     }
 }
 
@@ -467,7 +363,7 @@ impl Render for DepPilotView {
                             .text_color(rgb(0x94a3b8))
                             .child(format!(
                                 "{}  {}",
-                                if self.operation.is_busy() {
+                                if self.work.operation.is_busy() {
                                     if self.config.settings.language == Language::Korean {
                                         "◌ 작업 진행 중 ·"
                                     } else {

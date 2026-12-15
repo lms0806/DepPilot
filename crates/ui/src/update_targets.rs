@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 impl DepPilotView {
     pub(super) fn prepare_upgrade(&mut self, cx: &mut Context<Self>) {
-        if self.operation.is_busy() {
+        if self.work.operation.is_busy() {
             return;
         }
         let rows = self
@@ -23,8 +23,8 @@ impl DepPilotView {
         let target = self.update_target;
         let exact = self.target_version_input.read(cx).text().trim().to_owned();
         let projects = self.config.projects.clone();
-        self.prepared_upgrade_plans.clear();
-        self.prepared_exact_version.clone_from(&exact);
+        self.work.prepared_upgrade_plans.clear();
+        self.work.prepared_exact_version.clone_from(&exact);
         if !self.start_operation(OperationKind::UpdatePlanning) {
             return;
         }
@@ -35,11 +35,11 @@ impl DepPilotView {
         cx.spawn(async move |view, cx| {
             let result = task.await;
             let _ = view.update(cx, |this, cx| {
-                this.operation.finish();
+                this.work.operation.finish();
                 match result {
                     Ok(plans) => {
-                        this.prepared_upgrade_plans = plans;
-                        this.operation.request_confirmation();
+                        this.work.prepared_upgrade_plans = plans;
+                        this.work.operation.request_confirmation();
                         this.status = i18n::text("목표 버전을 확인하고 업데이트 실행을 승인하세요");
                     }
                     Err(error) => this.status = error,
@@ -65,17 +65,17 @@ impl DepPilotView {
             (UpdateTarget::Security, "취약점 수정 버전"),
         ] {
             choices = choices.child(
-                Self::button_enabled(label, !self.operation.is_busy())
+                Self::button_enabled(label, !self.work.operation.is_busy())
                     .bg(rgb(if self.update_target == target {
                         0x2563eb
                     } else {
                         0x1e293b
                     }))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.operation.is_busy() {
+                        if !this.work.operation.is_busy() {
                             this.update_target = target;
-                            this.prepared_upgrade_plans.clear();
-                            this.operation.dismiss_confirmation();
+                            this.work.prepared_upgrade_plans.clear();
+                            this.work.operation.dismiss_confirmation();
                             cx.notify();
                         }
                     })),
@@ -102,7 +102,7 @@ impl DepPilotView {
 
     pub(super) fn upgrade_preview(&self) -> gpui::Div {
         let mut preview = div().flex().flex_col().gap_1().p_3().bg(rgb(0x172033));
-        for plan in &self.prepared_upgrade_plans {
+        for plan in &self.work.prepared_upgrade_plans {
             for update in &plan.updates {
                 preview = preview.child(format!(
                     "{}{} · {} · {} → {}{}",

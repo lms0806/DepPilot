@@ -35,7 +35,7 @@ fn bulk_git_button_cursor_follows_available_changes_and_busy_state(cx: &mut Test
                 Some(CursorStyle::PointingHand)
             );
         }
-        view.operation.start(OperationKind::Git);
+        view.work.operation.start(OperationKind::Git);
         for staged in [false, true] {
             assert_eq!(
                 view.git_stage_all_button(staged, cx).style().mouse_cursor,
@@ -67,12 +67,12 @@ fn push_requires_loaded_commit_history_and_no_running_operation(cx: &mut TestApp
             view.can_push(),
             "Existing commits must enable Push when idle"
         );
-        view.operation.start(OperationKind::Git);
+        view.work.operation.start(OperationKind::Git);
         assert!(
             !view.can_push(),
             "Push must be disabled while work is running"
         );
-        view.operation.finish();
+        view.work.operation.finish();
         assert!(
             view.can_push(),
             "Push should be enabled again after the operation"
