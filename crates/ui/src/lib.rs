@@ -180,6 +180,7 @@ impl DepPilotView {
             close_after_update: false,
             page: Page::Dashboard,
             work: work_state::WorkState::default(),
+            hide_up_to_date_dependencies: config.settings.hide_up_to_date_dependencies,
             config,
             config_path,
             selected_project,
@@ -222,7 +223,6 @@ impl DepPilotView {
             security_text_selection: None,
             security_text_dragging: false,
             security_text_focus: cx.focus_handle(),
-            hide_up_to_date_dependencies: false,
             commit_input: cx.new(CommitInput::new),
             collapsed_validation_projects: HashSet::new(),
         };

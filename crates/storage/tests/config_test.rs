@@ -252,3 +252,23 @@ fn startup_check_defaults_disabled_and_persists_enabled() {
         "Enabled startup checks should persist"
     );
 }
+
+#[test]
+fn remembers_hide_up_to_date_preference_and_defaults_old_configs_to_visible() {
+    let old: AppConfig = serde_json::from_str("{}").unwrap();
+    assert!(!old.settings.hide_up_to_date_dependencies);
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("config.json");
+    let mut config = AppConfig::default();
+    for hidden in [true, false] {
+        config.settings.hide_up_to_date_dependencies = hidden;
+        config.save(&path).unwrap();
+        assert_eq!(
+            AppConfig::load(&path)
+                .unwrap()
+                .settings
+                .hide_up_to_date_dependencies,
+            hidden
+        );
+    }
+}

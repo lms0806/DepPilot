@@ -4,6 +4,7 @@ impl DepPilotView {
     pub(super) fn toggle_hide_up_to_date(&mut self) {
         self.dependency_list_dirty = true;
         self.hide_up_to_date_dependencies = !self.hide_up_to_date_dependencies;
+        self.config.settings.hide_up_to_date_dependencies = self.hide_up_to_date_dependencies;
         if self.hide_up_to_date_dependencies {
             let hidden = self
                 .dependencies
@@ -59,6 +60,9 @@ impl DepPilotView {
                             )))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.toggle_hide_up_to_date();
+                                if let Err(error) = this.config.save(&this.config_path) {
+                                    this.status = format!("설정 저장 실패: {error}");
+                                }
                                 cx.notify();
                             })),
                     )

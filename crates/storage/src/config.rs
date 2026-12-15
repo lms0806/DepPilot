@@ -38,6 +38,8 @@ fn default_ssh_port() -> u16 {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Settings {
+    #[serde(default)]
+    pub hide_up_to_date_dependencies: bool,
     #[serde(default = "default_check_on_startup")]
     pub check_on_startup: bool,
     #[serde(default)]
@@ -62,6 +64,7 @@ fn default_check_on_startup() -> bool {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            hide_up_to_date_dependencies: false,
             check_on_startup: default_check_on_startup(),
             language: Language::English,
             same_file_system: false,
