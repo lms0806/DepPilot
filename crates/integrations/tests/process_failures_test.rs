@@ -27,8 +27,27 @@ fn fixture_command() -> ValidationCommand {
 
 #[test]
 #[ignore = "only run as a child process by failure-path tests"]
+#[allow(clippy::exit)] // The isolated fixture must terminate without unwinding.
 fn validation_subprocess_fixture() {
     let mode = fs::read_to_string("mode.txt").unwrap();
+    fs::write("started", "started").unwrap();
+    if mode == "forced-exit" {
+        // Bypass Rust unwinding, as an externally terminated validation command would.
+        std::process::exit(37);
+    }
+    if mode == "both-pipes" {
+        let stderr = thread::spawn(|| {
+            for _ in 0..512 {
+                eprintln!("{}", "e".repeat(1024));
+            }
+            eprintln!("stderr-flood-tail");
+        });
+        for _ in 0..512 {
+            println!("{}", "o".repeat(1024));
+        }
+        stderr.join().unwrap();
+        return;
+    }
     if mode == "wait" {
         fs::write("ready", "ready").unwrap();
         let started = Instant::now();
@@ -53,6 +72,65 @@ fn validation_subprocess_fixture() {
     }
     eprintln!("stderr-tail-marker");
     assert!(mode != "fail", "intentional fixture failure");
+}
+
+#[test]
+fn cancellation_before_start_does_not_execute_command() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode.txt"), "fail").unwrap();
+    let result = run_command(
+        dir.path(),
+        &fixture_command(),
+        &Arc::new(AtomicBool::new(true)),
+    )
+    .unwrap();
+    assert!(result.cancelled);
+    assert!(!result.success);
+    assert!(!dir.path().join("started").exists());
+}
+
+#[test]
+fn missing_executable_is_an_execution_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut spec = fixture_command();
+    spec.program = dir
+        .path()
+        .join("missing-executable")
+        .to_string_lossy()
+        .into_owned();
+    assert!(run_command(dir.path(), &spec, &Arc::new(AtomicBool::new(false))).is_err());
+}
+
+#[test]
+fn abrupt_process_exit_is_failure_without_cancellation() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode.txt"), "forced-exit").unwrap();
+    let result = run_command(
+        dir.path(),
+        &fixture_command(),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    assert!(dir.path().join("started").exists());
+    assert!(!result.success);
+    assert!(!result.cancelled);
+}
+
+#[test]
+fn simultaneous_large_pipe_output_is_drained_and_bounded() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("mode.txt"), "both-pipes").unwrap();
+    let result = run_command(
+        dir.path(),
+        &fixture_command(),
+        &Arc::new(AtomicBool::new(false)),
+    )
+    .unwrap();
+    assert!(result.success);
+    assert!(!result.cancelled);
+    assert!(result.output.contains("stderr-flood-tail"));
+    assert!(result.output.starts_with("…출력 앞부분 생략…"));
+    assert!(result.output.chars().count() < 4_100);
 }
 
 #[test]
