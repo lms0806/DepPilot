@@ -27,7 +27,7 @@ toml_edit = "0.25.22+spec-1.1.0"
 walkdir = "3.1.1"
 unicode-segmentation = "1.14.0"
 url = "2.5.9"
-uuid = { version = "1.29.3", features = ["v4"] }
+uuid = { version = "1.30.0", features = ["v4"] }
 
 [workspace.lints.rust]
 trivial_casts = "deny"              # 불필요한 형변환 인식
