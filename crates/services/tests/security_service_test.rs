@@ -114,6 +114,40 @@ fn project(path: &Path) -> RegisteredProject {
 }
 
 #[test]
+fn pnpm_workspace_member_audit_runs_instead_of_being_skipped() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let member = root.join("apps/web");
+    fs::create_dir_all(&member).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"packageManager":"pnpm@12.29.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("pnpm-workspace.yaml"), "packages: ['apps/*']\n").unwrap();
+    fs::write(root.join("pnpm-lock.yaml"), "lockfileVersion: '9.0'\n").unwrap();
+    fs::write(member.join("package.json"), "{}").unwrap();
+    let backend = FakeSecurity::default();
+    let result = SecurityScanService::scan_with(Vec::new(), vec![project(&member)], &backend);
+    assert_eq!(*backend.managers.lock().unwrap(), vec!["pnpm"]);
+    assert!(
+        result
+            .checks
+            .iter()
+            .any(|check| check.request == "pnpm audit"
+                && matches!(check.status, ScanStatus::Completed)),
+        "Workspace member audit must run successfully"
+    );
+    assert!(
+        !result
+            .checks
+            .iter()
+            .any(|check| matches!(check.status, ScanStatus::Skipped { .. })),
+        "Workspace detection must not produce a skipped audit"
+    );
+}
+
+#[test]
 fn security_result_failures_and_check_statuses_do_not_store_credentials() {
     let mut aggregator = SecurityAggregator::default();
     aggregator.add_audit(

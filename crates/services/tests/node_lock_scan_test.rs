@@ -45,6 +45,54 @@ fn expected() -> Vec<Option<String>> {
 }
 
 #[test]
+fn pnpm_workspace_members_use_their_shared_lock_importer_and_skip_internal_links() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path();
+    let api = root.join("apps/api");
+    fs::create_dir_all(&api).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"packageManager":"pnpm@12.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(root.join("pnpm-workspace.yaml"), "packages: ['apps/*']\n").unwrap();
+    fs::write(api.join("package.json"),r#"{"dependencies":{"demo":"^2.0.0","@workspace/shared":"workspace:*","local":"file:../../local"},"devDependencies":{"dev":"~3.0.0"}}"#).unwrap();
+    fs::write(root.join("pnpm-lock.yaml"),"---\nimporters:\n  .:\n    packageManagerDependencies:\n      pnpm: {version: '12.0.0'}\n---\nimporters:\n  .:\n    dependencies:\n      demo: {version: '1.0.0'}\n  apps/api:\n    dependencies:\n      demo: {version: '2.1.0(peer@4.0.0)'}\n      '@workspace/shared': {version: 'link:../../packages/shared'}\n    devDependencies:\n      dev: {version: '3.0.5'}\n").unwrap();
+    let project = RegisteredProject {
+        ssh: None,
+        id: "api".into(),
+        name: "api".into(),
+        path: api,
+        enabled: true,
+        detected_from: Some("workspace".into()),
+    };
+    let (rows, errors) = project_dependencies(0, &project);
+    assert!(
+        errors.is_empty(),
+        "Shared lock must parse successfully: {errors:?}"
+    );
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.dependency.name == "demo")
+            .unwrap()
+            .dependency
+            .current_version
+            .as_deref(),
+        Some("2.1.0")
+    );
+    assert_eq!(
+        rows.iter()
+            .find(|r| r.dependency.name == "dev")
+            .unwrap()
+            .dependency
+            .current_version
+            .as_deref(),
+        Some("3.0.5")
+    );
+}
+
+#[test]
 fn yarn_classic_matches_exact_grouped_selectors_and_scoped_dev_packages() {
     let (versions, errors) = scan(
         "yarn.lock",

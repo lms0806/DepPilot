@@ -80,6 +80,10 @@ Node.js는 다음 lockfile에서 직접 의존성의 설치 버전을 읽습니�
 
 npm은 `npm-shrinkwrap.json`을 우선합니다. 패키지 관리자 선언과 lockfile이 충돌하면 분석 오류를 표시하며, 대응하는 항목이 없거나 registry 버전으로 확인할 수 없는 경우에는 버전을 추정하지 않습니다.
 
+pnpm 워크스페이스의 하위 프로젝트는 상위 `pnpm-workspace.yaml`과 공유 `pnpm-lock.yaml`을 찾아 해당 프로젝트의 설치 버전을 읽습니다. `workspace:`·`link:`·`file:`로 연결된 내부 패키지는 공개 registry 최신 버전 조회 대상에서 제외합니다.
+
+하위 프로젝트에 자체 `packageManager`나 lockfile이 없으면 보안 검사도 상위 pnpm 워크스페이스 설정을 인식해 `pnpm audit`를 실행합니다.
+
 구형 `bun.lockb`만 있다면 프로젝트 폴더에서 다음 명령으로 텍스트 lockfile을 생성한 뒤 다시 Scan하세요.
 
 ```sh

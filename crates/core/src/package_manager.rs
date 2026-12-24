@@ -75,7 +75,7 @@ pub fn detect_package_manager(root: &Path) -> Result<Option<PackageManager>, Pac
     }
 
     match locked.as_slice() {
-        [] => Ok(None),
+        [] => inherited_pnpm_manager(root),
         [manager] => Ok(Some(*manager)),
         managers => Err(PackageManagerError::Conflict(format!(
             "여러 패키지 관리자의 lockfile이 존재합니다: {}",
@@ -86,6 +86,27 @@ pub fn detect_package_manager(root: &Path) -> Result<Option<PackageManager>, Pac
                 .join(", ")
         ))),
     }
+}
+
+fn inherited_pnpm_manager(root: &Path) -> Result<Option<PackageManager>, PackageManagerError> {
+    if !root.join("package.json").is_file() {
+        return Ok(None);
+    }
+    for ancestor in root.ancestors().skip(1) {
+        if ancestor.join("pnpm-workspace.yaml").is_file() {
+            return match detect_package_manager(ancestor)? {
+                Some(PackageManager::Pnpm) | None => Ok(Some(PackageManager::Pnpm)),
+                Some(manager) => Err(PackageManagerError::Conflict(format!(
+                    "pnpm-workspace.yaml과 {} 패키지 관리자 선언이 충돌합니다",
+                    manager.as_str()
+                ))),
+            };
+        }
+        if ancestor.join("package.json").is_file() {
+            break;
+        }
+    }
+    Ok(None)
 }
 
 fn declared_manager(root: &Path) -> Result<Option<PackageManager>, PackageManagerError> {

@@ -7,6 +7,26 @@ use std::{collections::BTreeMap, fs, path::Path};
 
 pub fn apply_versions(root: &Path, dependencies: &mut [Dependency]) -> Result<(), String> {
     let manager = detect_package_manager(root).map_err(|error| error.to_string())?;
+    if matches!(manager, None | Some(PackageManager::Pnpm))
+        && !root.join("pnpm-lock.yaml").is_file()
+    {
+        for ancestor in root.ancestors().skip(1) {
+            let lock = ancestor.join("pnpm-lock.yaml");
+            if ancestor.join("pnpm-workspace.yaml").is_file() && lock.is_file() {
+                let importer = root
+                    .strip_prefix(ancestor)
+                    .map_err(|error| error.to_string())?
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                return npm::apply_pnpm_importer_versions(&lock, &importer, dependencies)
+                    .map_err(|error| format!("pnpm-lock.yaml ({importer}): {error}"));
+            }
+            // Do not inherit a workspace across another project's package boundary.
+            if ancestor.join("package.json").is_file() {
+                break;
+            }
+        }
+    }
     match manager {
         Some(PackageManager::Npm) => {
             let name = if root.join("npm-shrinkwrap.json").exists() {

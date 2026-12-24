@@ -46,6 +46,11 @@ pub fn parse_manifest(path: &Path) -> Result<Vec<Dependency>, NpmError> {
                 kind: DependencyKind::Development,
             }),
     );
+    out.retain(|dependency| {
+        !["workspace:", "link:", "file:"]
+            .iter()
+            .any(|prefix| dependency.requirement.trim().starts_with(prefix))
+    });
     Ok(out)
 }
 
@@ -167,13 +172,21 @@ pub fn apply_pnpm_lock_versions(
     path: &Path,
     dependencies: &mut [Dependency],
 ) -> Result<(), NpmError> {
+    apply_pnpm_importer_versions(path, ".", dependencies)
+}
+
+pub fn apply_pnpm_importer_versions(
+    path: &Path,
+    importer_key: &str,
+    dependencies: &mut [Dependency],
+) -> Result<(), NpmError> {
     if !path.exists() {
         return Ok(());
     }
     let contents = fs::read_to_string(path)?;
     for document in yaml_serde::Deserializer::from_str(&contents) {
         let lock = PnpmLock::deserialize(document)?;
-        let Some(importer) = lock.importers.get(".") else {
+        let Some(importer) = lock.importers.get(importer_key) else {
             continue;
         };
         if importer.dependencies.is_empty() && importer.dev_dependencies.is_empty() {
@@ -184,13 +197,9 @@ pub fn apply_pnpm_lock_versions(
                 .dependencies
                 .get(&dependency.name)
                 .or_else(|| importer.dev_dependencies.get(&dependency.name));
-            dependency.current_version = entry.map(|entry| {
-                entry
-                    .version
-                    .split('(')
-                    .next()
-                    .unwrap_or(&entry.version)
-                    .to_owned()
+            dependency.current_version = entry.and_then(|entry| {
+                let version = entry.version.split('(').next().unwrap_or(&entry.version);
+                Version::parse(version).ok().map(|_| version.to_owned())
             });
         }
         break;
